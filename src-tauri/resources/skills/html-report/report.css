@@ -1,0 +1,102 @@
+/* 知言 · 网页/报告 设计基线与可选组件（浅色）。
+   仅提供 CSS 变量与基础排版；组件类为可选。由「网页/报告生成」技能内联为基线，
+   可自由追加/覆盖。选择器均为单类、低优先级，便于覆盖。 */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1d1d1f;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --accent: #0a84ff;
+  --accent-soft: #e8f2ff;
+  --radius: 12px;
+  --pad: 20px;
+  --maxw: 880px;
+  --gap: 16px;
+  --shadow: 0 1px 3px rgba(0,0,0,.06), 0 6px 24px rgba(0,0,0,.05);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.65 -apple-system, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: var(--maxw); margin: 0 auto; padding: 32px var(--pad) 64px; }
+
+/* 头部 */
+.hero {
+  background: linear-gradient(135deg, #eaf3ff 0%, #f6f9ff 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 28px;
+  margin-bottom: var(--gap);
+}
+.hero h1 { margin: 0 0 6px; font-size: 28px; line-height: 1.25; }
+.hero .lead { margin: 0; color: var(--muted); }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line);
+  color: var(--fg); font-size: 13px;
+}
+.chip.accent { background: var(--accent-soft); border-color: transparent; color: #0a5fd6; }
+
+/* 标题 */
+h2 { font-size: 21px; margin: 32px 0 12px; }
+h3 { font-size: 17px; margin: 20px 0 8px; }
+section { margin-bottom: var(--gap); }
+
+/* 卡片与网格 */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow);
+}
+.card + .card { margin-top: 12px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+
+/* 时间线 */
+.timeline { position: relative; margin: 8px 0; padding-left: 26px; }
+.timeline::before {
+  content: ""; position: absolute; left: 7px; top: 6px; bottom: 6px;
+  width: 2px; background: var(--line);
+}
+.timeline .item { position: relative; padding: 6px 0 14px; }
+.timeline .dot {
+  position: absolute; left: -26px; top: 9px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.timeline .day { font-weight: 600; }
+.timeline .muted { color: var(--muted); font-size: 14px; }
+
+/* 路线 / 示意图 SVG */
+.route { display: block; width: 100%; height: auto; }
+.route .node { fill: var(--accent); }
+.route .path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 6; }
+.route .label { fill: var(--fg); font-size: 12px; }
+.route .halo { fill: var(--accent-soft); }
+
+/* 列表与表格 */
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #f3f4f6; font-weight: 600; }
+
+/* 尾部 */
+footer { margin-top: 40px; color: var(--muted); font-size: 13px; text-align: center; }
+
+@media (max-width: 720px) {
+  .grid, .grid.cols-3 { grid-template-columns: 1fr; }
+  .hero { padding: 20px; }
+  .hero h1 { font-size: 22px; }
+}

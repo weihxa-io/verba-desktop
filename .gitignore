@@ -1,0 +1,29 @@
+# Node / 前端
+node_modules/
+/dist/
+.vite/
+npm-debug.log*
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# 构建产物
+/target/
+*.app
+*.dmg
+*.msi
+*.zip
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# 保留 sidecar 二进制与图标（分发必需）
+!src-tauri/binaries/
+!src-tauri/binaries/**
+!src-tauri/icons/
+!src-tauri/icons/**

@@ -1,0 +1,81 @@
+[package]
+name = "verba"
+version = "0.6.0"
+description = "知言 / Verba — 跨端桌面版"
+authors = ["Verba"]
+edition = "2021"
+rust-version = "1.77"
+
+# 库名固定为 verba_lib，供 main.rs 与移动端复用
+[lib]
+name = "verba_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-store = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-os = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "rustls-tls", "socks"] }
+futures-util = "0.3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native"] }
+blake3 = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+regex = "1"
+base64 = "0.22"
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.36"
+pdf-extract = "0.12.1"
+sys-locale = "0.3.2"
+notify = "8.2.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 无（OCR 于 M3 引入 objc2-vision）
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Windows OCR（WinRT Windows.Media.Ocr）
+windows = { version = "0.58", features = [
+  "Foundation",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage",
+  "Storage_Streams",
+  "Win32_System_WinRT",
+] }
+
+[features]
+# 默认无自定义 feature；由 tauri CLI 注入 custom-protocol
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
