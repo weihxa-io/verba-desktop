@@ -32,9 +32,28 @@ jobs:
           npm run build
       - name: Rust 检查与测试
         working-directory: src-tauri
+        shell: bash
         run: |
-          cargo check
-          cargo test
+          set -o pipefail
+          cargo check 2>&1 | tee rust-check.log
+          cargo test 2>&1 | tee -a rust-check.log
+      - name: 上传 Rust 日志（诊断用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-log-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: src-tauri/rust-check.log
+      - name: Rust 失败摘要
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo '## Rust 输出（末尾 250 行）'
+            echo '```'
+            tail -250 src-tauri/rust-check.log 2>/dev/null || echo '(no log)'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   bundle:
     needs: check

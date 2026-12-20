@@ -120,24 +120,31 @@ fn realpath(p: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    fn test_root() -> PathBuf {
+        std::env::temp_dir().join("verba-root")
+    }
+
     #[test]
     fn resolve_within_root() {
-        let root = PathBuf::from("/tmp/verba-root");
+        let root = test_root();
         let p = resolve("sub/a.txt", &root).unwrap();
-        assert!(p.starts_with(&root));
+        assert!(p.starts_with(normalize(&root)));
     }
 
     #[test]
     fn resolve_rejects_escape() {
-        let root = PathBuf::from("/tmp/verba-root");
+        let root = test_root();
         assert!(resolve("../outside.txt", &root).is_err());
+        assert!(resolve("a/../../outside.txt", &root).is_err());
+        // 绝对路径转义仅对类 Unix 语义断言（Windows 下无盘符的 "/x" 会被当作工作区相对路径）
+        #[cfg(unix)]
         assert!(resolve("/etc/passwd", &root).is_err());
     }
 
     #[test]
     fn relative_display() {
-        let root = PathBuf::from("/tmp/verba-root");
-        let p = PathBuf::from("/tmp/verba-root/a/b.txt");
-        assert_eq!(relative(&p, &root), "a/b.txt");
+        let root = test_root();
+        let p = root.join("a").join("b.txt");
+        assert_eq!(relative(&p, &root).replace('\\', "/"), "a/b.txt");
     }
 }
