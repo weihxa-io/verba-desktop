@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-13, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,9 +61,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: "--target universal-apple-darwin --bundles app"
+          - platform: macos-13
+            rust_targets: ""
+            args: "--bundles app"
           - platform: windows-latest
             rust_targets: ""
             args: ""
