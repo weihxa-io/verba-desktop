@@ -84,3 +84,50 @@
 - 画布前端（React Flow 版，可映射到 @xyflow/svelte）：`Verba/web/workflow-canvas/src/*`
 - 存储：`Verba/Services/Persistence/VerbaDB.swift`（`workflow_runs` 结构）
 - 设置：`Verba/App/SettingsView.swift`
+
+---
+
+# 增量对齐（0.6.1 之后，本次 SwiftUI 侧新增/修复 —— 请一并移植）
+
+> 下列为「工作流图形化」之外的新能力与修复，行为/文案/数据契约需与当前 SwiftUI 版一致。
+
+## A. 多模态模型配置 + 图文生成（正式功能）
+- `ModelConfig` 新增：`supportsVision:Bool`（多模态输入，预留）、`imageSize:String?`（图片模型默认尺寸）；容错解码。
+- 设置：对话模型可勾「支持图片输入（多模态）」；图片模型可选「默认尺寸」；模型区新增「**默认图片模型**」选择（存 `settings.imageModelID`）。
+- **内置工具 `generate_image`**（仅当配置了默认图片模型才对模型暴露）：
+  - 参数：`prompt`（必填）、`count`(1–8，单次总张数)、`prompts`(数组，逐张不同描述)、`aspect`(1:1/3:2/2:3/4:3/3:4/16:9/9:16→映射到上限内的适度尺寸)、`size`(可精确)、`save`(bool，仅用户明确要求保存时 true)。
+  - 尺寸优先级：`size` > `aspect` > 模型默认 > `1024x1024`。
+  - 调用「默认图片模型」的 `POST {baseURL}/v1/images/generations`（`model/prompt/n=1/size`），取 `b64_json` 优先、否则下载 `url`；落盘到应用私有 images 目录（PNG）。
+  - **并发**：一次调用内按「并发上限」分块并发发出多张；`save=true` 时另存一份到「知言输出」；结果返回 markdown 图片 + **纯文本文件名清单**（供后续复用）。
+  - 工具描述强调：**要多张必须在同一次调用用 count/prompts，不要拆多次调用**。
+- **并发生成上限**：`tools.parallelLimit`（默认 3，范围 1–8，设置里可调）；同一轮里多个 `generate_image` 调用也并发执行（其余工具仍串行）。
+- **上下文策略（关键）**：送模型的历史与滚动摘要中，图片 markdown **一律替换为 `[图片]` 占位**（不回传图片字节/不浪费 token）；图片文件名清单为纯文本、可保留，供复用。
+- **对话内渲染**：消息 Markdown 支持 `![alt](url)` → 内联 `<img>`（本地经自定义 scheme 加载）；`generate_image` 的结果以**网格**展示（复用知识库命中图的样式），点击**在独立窗口**查看。
+- **独立图片窗口**：新增单例窗口（轮播/缩放/ **保存图片**）；知识库命中图与生成图**共用**；图片右键 → 保存；`NSSavePanel` 另存（PNG/JPG）。
+- **移除旧「.image 会话」**：删除 `ImageViewModel`、`ConversationKind`；`Conversation` 去 `kind`；左下角模型选择器仅列对话模型；`Message.imageLocalPath*` 保留为休眠列（不再写）。
+
+## B. 渲染文档 `compose_document`（由模型写 HTML → 自包含文件）
+- **去偏置**：工具只陈述能力；**输出格式由 `filename` 扩展名决定**：`.html` / `.pdf` / `.png` / `.jpg`；由模型据用户需求自选（不再规定"必须 pdf/html"）。
+- 入参：`html`（主）、或 `pages`/`images`+`texts`（简易兜底）；`filename`（含扩展名）；`title`。
+- **图片内联**：`<img src="{{img:文件名}}">`、裸文件名/`verba-file://…`、**以及 CSS `url(...)`** → 一律解析为本地文件并替换为 **base64 data URI**（自包含）。
+- **PDF 渲染（重点，避免切图/错位）**：离屏 `WKWebView`（视口=**A4 的 CSS 像素 794×1123，即按 96dpi**）→ `createPDF` 得"长单页" → 用 JS 量出**页面级区块边界**，按 **A4 高度在边界处切分**（**超高块等比缩小塞进一页**）→ 输出 A4（595.28×841.89pt），缩放系数 `595.28/794`。**不要用 `NSPrintOperation`**（离屏会卡死）。
+- **PNG/JPG**：把整段内容光栅化成一张图（适合海报/封面）。
+- 无内置模板（版式完全由模型写 HTML 决定）。
+
+## C. 工作流「绘本 / 批量配图」模板 = 图文并茂
+- 步骤：`开始 → 拆分每页文字(LLM) → 每页画面提示词(LLM) → 逐页生成插图(generate_image，迭代) → 编写绘本 HTML(LLM，用每页文字+{{img:文件名}}) → compose_document 保存`。
+
+## D. 工作流运行视图（修复 + 补充）
+- 点「运行」**自动进入运行视图**（便于看进度/染色）。
+- **节点实时染色**（依赖 runner 的**逐次** `onNodeStatus` 回调 → 桥 `run.status`）。
+- **跟随居中**：运行中节点自动居中（设置项 `workflow.followRunning`，默认开；桥 `focus.node`）——**必须有调用方**，别只定义不调用。
+- **运行历史列表"完成仍 loading"**：活动运行行与历史行**必须有不同身份（id）**（记录 id 与运行 id 相同；两条 ForEach 同 id 会被 UI 复用导致陈旧）——给活动行 id 加前缀+状态、历史行 id 加前缀。
+- `GraphRunController.maxConcurrent` 读取下限钳制 ≥1。
+
+## E. 工具设置可改
+- 「工具调用最大轮数」「并发上限」用**可观察绑定**（值变更即时刷新），内置工具开关同理；不要用"读 UserDefaults 的普通 Binding + 无观察源"（会表现为"点不动"）。
+
+## F. 其它约定
+- 内置模板缓存按语言；新增内置图 id 必须唯一（列表按 id 去重防御）。
+- 面向用户文案中英双语（英文参照 `Verba/en.lproj/Localizable.strings`）。
+
