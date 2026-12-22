@@ -34,6 +34,23 @@ pub fn remove(db: &VerbaDb, name: &str) {
     let _ = kv::save(db, &names, STORE_KEY);
 }
 
+/// 重命名命名密钥（迁移钥匙串条目与名称列表）。
+pub fn rename(db: &VerbaDb, from: &str, to: &str) -> AppResult<bool> {
+    let to = to.trim();
+    if to.is_empty() || from == to {
+        return Ok(false);
+    }
+    let val = value(from).unwrap_or_default();
+    keychain::delete(&format!("{ACCOUNT_PREFIX}{from}"));
+    keychain::save(&format!("{ACCOUNT_PREFIX}{to}"), &val)?;
+    let mut names = list(db);
+    names.retain(|x| x != from && x != to);
+    names.push(to.to_string());
+    names.sort();
+    kv::save(db, &names, STORE_KEY)?;
+    Ok(true)
+}
+
 pub fn list(db: &VerbaDb) -> Vec<String> {
     let legacy = std::path::PathBuf::new();
     kv::load::<Vec<String>>(db, STORE_KEY, &legacy)

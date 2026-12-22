@@ -67,6 +67,16 @@ pub fn customtool_secret_delete(state: State<'_, AppState>, name: String) -> Cmd
 }
 
 #[tauri::command]
+pub fn customtool_secret_rename(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CmdResult<()> {
+    secret::rename(&state.db, &from, &to)?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn customtool_test(state: State<'_, AppState>, tool: CustomTool) -> CmdResult<String> {
     let store = state.custom.lock().await;
     Ok(store.test_http(&tool).await)

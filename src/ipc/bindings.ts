@@ -8,7 +8,17 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	appVersion: (options?: InvokeOptions) => __TAURI_INVOKE<string>("app_version", undefined, options),
 	ping: (options?: InvokeOptions) => __TAURI_INVOKE<string>("ping", undefined, options),
-	/** 读取文本文件内容（供输入栏附件使用），上限 5MB。 */
+	/** 把本地图片另存到目标路径（图片窗口「保存图片」）。 */
+	saveImage: (src: string, target: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_image", { src, target }, options),
+	/** 写入 base64 编码的二进制文件（compose_document 渲染结果落盘）。 */
+	writeBinaryBase64: (path: string, data: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_binary_base64", { path, data }, options),
+	/** 前端 compose 渲染完成回传。 */
+	composeRenderDone: (requestId: string, ok: boolean, error: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compose_render_done", { requestId, ok, error }, options),
+	/** 已下载字体数量。 */
+	fontCount: (options?: InvokeOptions) => __TAURI_INVOKE<number>("font_count", undefined, options),
+	/** 清空已下载字体。 */
+	fontClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("font_clear", undefined, options),
+	/** 读取文本文件内容（供输入栏附件使用），上限 20MB；UTF-8 优先，含 BOM 的 UTF-16 兼容。 */
 	readTextFile: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_text_file", { path }, options),
 	/** 提取文档文本（PDF / docx / xlsx / pptx 等），供输入栏附件使用。 */
 	readDocumentText: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_document_text", { path }, options),
@@ -44,6 +54,7 @@ export const commands = {
 	msgDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("msg_delete", { id }, options),
 	convSetWorkspace: (id: string, path: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("conv_set_workspace", { id, path }, options),
 	convSetKnowledge: (id: string, enabled: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("conv_set_knowledge", { id, enabled }, options),
+	convSetWorkspaceMode: (id: string, mode: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("conv_set_workspace_mode", { id, mode }, options),
 	convSetAgent: (id: string, agentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("conv_set_agent", { id, agentId }, options),
 	llmChat: (conversationId: string, assistantMessageId: string, content: string, forcedSkillId: string | null, derivedFromMessageId: string | null, derivation: DerivationKind | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("llm_chat", { conversationId, assistantMessageId, content, forcedSkillId, derivedFromMessageId, derivation }, options),
 	llmCancel: (messageId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("llm_cancel", { messageId }, options),
@@ -76,6 +87,7 @@ export const commands = {
 	customtoolSecretList: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("customtool_secret_list", undefined, options),
 	customtoolSecretSet: (name: string, value: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("customtool_secret_set", { name, value }, options),
 	customtoolSecretDelete: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("customtool_secret_delete", { name }, options),
+	customtoolSecretRename: (from: string, to: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("customtool_secret_rename", { from, to }, options),
 	customtoolTest: (tool: CustomTool_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("customtool_test", { tool }, options),
 	mcpList: (options?: InvokeOptions) => __TAURI_INVOKE<McpState_Serialize>("mcp_list", undefined, options),
 	mcpUpsert: (server: McpServerConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("mcp_upsert", { server }, options),
@@ -95,6 +107,11 @@ export const commands = {
 	settingsSetSearchTriggerMode: (mode: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_search_trigger_mode", { mode }, options),
 	settingsSetThemeAccent: (accent: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_theme_accent", { accent }, options),
 	settingsSetThemeMode: (mode: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_theme_mode", { mode }, options),
+	settingsSetImageModel: (id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_image_model", { id }, options),
+	settingsSetLlmIdleTimeout: (secs: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_llm_idle_timeout", { secs }, options),
+	settingsSetParallelLimit: (value: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_parallel_limit", { value }, options),
+	settingsSetWorkflowFollow: (value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_workflow_follow", { value }, options),
+	settingsSetModeShortcut: (key: string, mods: string[], disabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("settings_set_mode_shortcut", { key, mods, disabled }, options),
 	ragState: (options?: InvokeOptions) => __TAURI_INVOKE<RagState_Serialize>("rag_state", undefined, options),
 	ragSetEnabled: (value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("rag_set_enabled", { value }, options),
 	ragSetEmbeddingModel: (id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("rag_set_embedding_model", { id }, options),
@@ -121,12 +138,17 @@ export const commands = {
 	guardrailList: (options?: InvokeOptions) => __TAURI_INVOKE<GuardrailRule_Serialize[]>("guardrail_list", undefined, options),
 	guardrailUpsert: (rule: GuardrailRule_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("guardrail_upsert", { rule }, options),
 	guardrailDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("guardrail_delete", { id }, options),
+	guardrailEnabled: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("guardrail_enabled", undefined, options),
+	guardrailSetEnabled: (value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("guardrail_set_enabled", { value }, options),
 	skillState: (options?: InvokeOptions) => __TAURI_INVOKE<SkillState_Serialize>("skill_state", undefined, options),
 	skillSetEnabled: (value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_set_enabled", { value }, options),
 	skillSetAllowScripts: (value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_set_allow_scripts", { value }, options),
 	skillSetOn: (id: string, value: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_set_on", { id, value }, options),
-	skillWrite: (id: string, name: string, description: string, instructions: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_write", { id, name, description, instructions }, options),
+	skillWrite: (id: string, name: string, description: string, instructions: string, tools: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_write", { id, name, description, instructions, tools }, options),
 	skillDelete: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_delete", { id }, options),
+	skillExport: (id: string, target: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("skill_export", { id, target }, options),
+	/** 从链接导入技能：raw SKILL.md 直链，或 Git 仓库（浅克隆后取其中的 SKILL.md 及其目录）。 */
+	skillImportUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("skill_import_url", { url }, options),
 	/** 从 SKILL.md 文件或包含 SKILL.md 的文件夹导入为自定义技能，返回新技能 id。 */
 	skillImport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("skill_import", { path }, options),
 	/** 从会话生成技能草稿（供编辑器预填）。 */
@@ -268,6 +290,8 @@ export type Conversation_Deserialize = {
 	agentID?: string | null,
 	workspacePath?: string | null,
 	knowledgeEnabled?: boolean | null,
+	/**  工作区模式："plan" / "work" / None（None 视为 work） */
+	workspaceMode?: string | null,
 };
 
 export type Conversation_Serialize = {
@@ -284,6 +308,8 @@ export type Conversation_Serialize = {
 	agentID: string | null,
 	workspacePath: string | null,
 	knowledgeEnabled: boolean | null,
+	/**  工作区模式："plan" / "work" / None（None 视为 work） */
+	workspaceMode: string | null,
 };
 
 export type CustomTool = CustomTool_Serialize | CustomTool_Deserialize;
@@ -543,6 +569,10 @@ export type ModelConfig_Deserialize = {
 	maxTokens?: number | null,
 	maxContextCharacters?: number,
 	settingsInitialized?: boolean,
+	/**  是否支持图片输入（多模态） */
+	supportsVision?: boolean,
+	/**  图片模型默认尺寸（如 "1024x1024"） */
+	imageSize?: string | null,
 };
 
 export type ModelConfig_Serialize = {
@@ -559,6 +589,10 @@ export type ModelConfig_Serialize = {
 	maxTokens: number | null,
 	maxContextCharacters: number,
 	settingsInitialized: boolean,
+	/**  是否支持图片输入（多模态） */
+	supportsVision: boolean,
+	/**  图片模型默认尺寸（如 "1024x1024"） */
+	imageSize: string | null,
 };
 
 export type ModelKind = "chat" | "image" | "embedding";
@@ -721,6 +755,13 @@ export type SettingsDto_Deserialize = {
 	toolsMaxLoops: number,
 	themeAccent: string,
 	themeMode: string,
+	imageModelId?: string | null,
+	toolsParallelLimit: number,
+	workflowFollowRunning: boolean,
+	workspaceModeShortcutKey: string,
+	workspaceModeShortcutMods: string[],
+	workspaceModeShortcutDisabled: boolean,
+	llmIdleTimeoutSecs: number,
 };
 
 export type SettingsDto_Serialize = {
@@ -734,6 +775,13 @@ export type SettingsDto_Serialize = {
 	toolsMaxLoops: number,
 	themeAccent: string,
 	themeMode: string,
+	imageModelId: string | null,
+	toolsParallelLimit: number,
+	workflowFollowRunning: boolean,
+	workspaceModeShortcutKey: string,
+	workspaceModeShortcutMods: string[],
+	workspaceModeShortcutDisabled: boolean,
+	llmIdleTimeoutSecs: number,
 };
 
 export type Skill = Skill_Serialize | Skill_Deserialize;

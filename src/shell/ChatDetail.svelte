@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { commands, convertFileSrc } from "../ipc";
-  import { app, transcript, newConversation, sendText, resolveTruncation } from "../lib/app.svelte";
+  import { commands } from "../ipc";
+  import { app, transcript, newConversation, sendText, resolveTruncation, reloadAll, isGenerating } from "../lib/app.svelte";
   import { openWindow } from "../lib/windows";
+  import { openImageViewer } from "../lib/windows";
   import { t } from "../lib/i18n.svelte";
+  import { cn, baseName } from "$lib/utils";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { renderDiff, isDiff } from "../transcript/html";
   import Button from "../ui/Button.svelte";
@@ -14,35 +16,20 @@
   import Composer from "./Composer.svelte";
 
   let iframeEl: HTMLIFrameElement | undefined = $state();
-  let viewer: { images: string[]; index: number } | null = $state(null);
-  let zoom = $state(1);
-  function viewerStep(delta: number) {
-    if (!viewer) return;
-    const n = viewer.images.length;
-    viewer = { ...viewer, index: (viewer.index + delta + n) % n };
-    zoom = 1;
-  }
-  function setZoom(z: number) {
-    zoom = Math.min(6, Math.max(0.25, z));
-  }
-  $effect(() => {
-    if (!viewer) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") viewer = null;
-      else if (e.key === "ArrowLeft") viewerStep(-1);
-      else if (e.key === "ArrowRight") viewerStep(1);
-      else if (e.key === "+" || e.key === "=") setZoom(zoom + 0.25);
-      else if (e.key === "-") setZoom(zoom - 0.25);
-      else if (e.key === "0") zoom = 1;
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
   let editing: { id: string; content: string } | null = $state(null);
   let editText = $state("");
   let trace: { id: string; events: any[] } | null = $state(null);
 
   const hasModels = $derived(app.models.length > 0);
+  const wsConv = $derived(app.conversations.find((c) => c.id === app.selectedId) as any);
+  const wsName = $derived(wsConv?.workspacePath ? baseName(wsConv.workspacePath) : null);
+  const wsMode = $derived(wsConv?.workspaceMode === "plan" ? "plan" : "work");
+  const busy = $derived(isGenerating(app.selectedId));
+  async function setWsMode(m: "plan" | "work") {
+    if (!app.selectedId || busy) return;
+    await commands.convSetWorkspaceMode(app.selectedId, m);
+    await reloadAll();
+  }
   const samples = [
     "用一句话解释什么是量子纠缠",
     "帮我写一封请假邮件",
@@ -54,8 +41,9 @@
     if (e.type === "openURL" && typeof e.url === "string") void openUrl(e.url);
     else if (e.type === "reveal" && typeof e.path === "string") void revealItemInDir(e.path);
     else if (e.type === "openImage" && Array.isArray(e.images)) {
-      viewer = { images: e.images as string[], index: (e.index as number) ?? 0 };
-      zoom = 1;
+      void openImageViewer(e.images as string[], (e.index as number) ?? 0);
+    } else if (e.type === "saveImage" && typeof e.src === "string") {
+      void saveImageRef(e.src as string);
     } else if (e.type === "retry" && typeof e.id === "string") {
       retry(e.id as string);
     } else if (e.type === "edit" && typeof e.id === "string") {
@@ -120,12 +108,22 @@
     if (req) await commands.toolConfirmRespond(req.callId, decision, remember ?? null);
   }
 
-  function imgSrc(ref: string) {
-    if (/^https?:\/\//i.test(ref)) return ref;
-    try {
-      return convertFileSrc(ref);
-    } catch {
-      return ref;
+  function localPath(ref: string): string {
+    if (ref.startsWith("verba-file://")) return decodeURIComponent(ref.slice("verba-file://".length));
+    return ref;
+  }
+  async function saveImageRef(ref: string) {
+    const src = localPath(ref);
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const ext = (src.split(".").pop() || "png").toLowerCase();
+    const target = await save({ defaultPath: `image.${ext}` });
+    if (typeof target === "string") {
+      try {
+        await commands.saveImage(src, target);
+        app.notice = t("已保存图片");
+      } catch (e) {
+        app.notice = String(e);
+      }
     }
   }
 
@@ -186,6 +184,12 @@
       <ModelSwitcher />
       <span class="flex-1"></span>
       {#if app.toolStatus}<span class="text-[11px] text-muted-foreground">⏳ {app.toolStatus}</span>{/if}
+      {#if wsName}
+        <div class="inline-flex rounded-md bg-foreground/[0.06] p-0.5">
+          <button disabled={busy} class={cn("rounded px-2 py-0.5 text-[11px]", wsMode === "plan" && "bg-primary text-primary-foreground", busy && "opacity-50")} onclick={() => setWsMode("plan")}>{t("计划")}</button>
+          <button disabled={busy} class={cn("rounded px-2 py-0.5 text-[11px]", wsMode === "work" && "bg-primary text-primary-foreground", busy && "opacity-50")} onclick={() => setWsMode("work")}>{t("工作")}</button>
+        </div>
+      {/if}
       {#if app.ragEnabled && app.messages.length > 0}
         <button class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground" title={t("整理进知识库")} onclick={organize}>
           <Icon name="books.vertical" size={13} />
@@ -198,32 +202,6 @@
     <div class="flex-none py-1 pb-2 text-center text-[11px] text-muted-foreground">{t("内容由 AI 生成，仅供参考")}</div>
   {/if}
 </main>
-
-{#if viewer}
-  <div class="fixed inset-0 z-[300] flex flex-col bg-black/85" role="presentation" onclick={() => (viewer = null)}>
-    <div class="flex items-center justify-center gap-1 py-2 text-white/90" onclick={(e) => e.stopPropagation()}>
-      {#if viewer.images.length > 1}
-        <button class="rounded-md px-2 py-1 text-[13px] hover:bg-white/10" title={t("上一张")} onclick={() => viewerStep(-1)}>‹</button>
-        <span class="min-w-[42px] text-center text-[12px] tabular-nums">{viewer.index + 1} / {viewer.images.length}</span>
-        <button class="rounded-md px-2 py-1 text-[13px] hover:bg-white/10" title={t("下一张")} onclick={() => viewerStep(1)}>›</button>
-        <span class="mx-2 h-5 w-px bg-white/20"></span>
-      {/if}
-      <button class="rounded-md px-2 py-1 text-[13px] hover:bg-white/10" title={t("缩小")} onclick={() => setZoom(zoom - 0.25)}>−</button>
-      <span class="min-w-[42px] text-center text-[12px] tabular-nums">{Math.round(zoom * 100)}%</span>
-      <button class="rounded-md px-2 py-1 text-[13px] hover:bg-white/10" title={t("放大")} onclick={() => setZoom(zoom + 0.25)}>+</button>
-      <button class="rounded-md px-2 py-1 text-[12px] hover:bg-white/10" title={t("重置")} onclick={() => (zoom = 1)}>{t("重置")}</button>
-    </div>
-    <div class="grid flex-1 place-items-center overflow-auto p-4" onclick={() => (viewer = null)}>
-      <img
-        src={imgSrc(viewer.images[viewer.index])}
-        alt=""
-        style="transform: scale({zoom});"
-        class="max-h-[80vh] max-w-[88vw] rounded-lg transition-transform"
-        onclick={(e) => e.stopPropagation()}
-      />
-    </div>
-  </div>
-{/if}
 
 <Sheet open={editing !== null} title={t("编辑")} width={520} onClose={() => (editing = null)}>
   <textarea
@@ -239,14 +217,25 @@
 
 <Sheet open={trace !== null} title={t("运行面板")} width={560} onClose={() => (trace = null)}>
   {#if trace}
-    {#each trace.events as ev (ev.id)}
-      <div class="flex items-baseline gap-2 border-b border-border py-1 text-[12px]">
-        <span class="text-muted-foreground tabular-nums">{new Date(ev.at).toLocaleTimeString()}</span>
-        <span class="min-w-[90px] text-primary">{ev.kind}</span>
-        <span>{ev.title}</span>
-        {#if ev.detail}<span class="truncate text-muted-foreground">{ev.detail}</span>{/if}
+    {#if trace.events.length}
+      <div class="mb-2 flex items-center gap-3 text-[11px] text-muted-foreground">
+        <span>{trace.events.length} {t("个事件")}</span>
+        <span>{t("共")} {trace.events.reduce((s: number, e: any) => s + (e.durationMs ?? 0), 0)} ms</span>
+        <span>{trace.events.reduce((s: number, e: any) => s + (e.tokens ?? 0), 0)} tokens</span>
       </div>
-    {/each}
+      {#each trace.events as ev (ev.id)}
+        <div class="flex items-baseline gap-2 border-b border-border py-1 text-[12px]">
+          <span class="text-muted-foreground tabular-nums">{new Date(ev.at).toLocaleTimeString()}</span>
+          <span class="min-w-[90px] text-primary">{ev.kind}</span>
+          <span class="flex-1">{ev.title}</span>
+          {#if ev.durationMs}<span class="text-[11px] text-muted-foreground tabular-nums">{ev.durationMs} ms</span>{/if}
+          {#if ev.tokens}<span class="text-[11px] text-muted-foreground tabular-nums">{ev.tokens} tok</span>{/if}
+        </div>
+        {#if ev.detail}<div class="truncate py-0.5 pl-4 text-[11px] text-muted-foreground">{ev.detail}</div>{/if}
+      {/each}
+    {:else}
+      <div class="py-3 text-center text-[12px] text-muted-foreground">{t("未找到该运行记录")}</div>
+    {/if}
   {/if}
 </Sheet>
 

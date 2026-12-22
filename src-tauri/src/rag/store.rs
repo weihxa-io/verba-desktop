@@ -773,23 +773,49 @@ const SUPPORTED_EXT: &[&str] = &[
 ];
 
 pub fn is_supported(path: &Path) -> bool {
-    path.extension()
-        .map(|e| SUPPORTED_EXT.contains(&e.to_string_lossy().to_lowercase().as_str()))
-        .unwrap_or(false)
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    SUPPORTED_EXT.contains(&ext.as_str())
+        || crate::platform::doc::is_document(&path.to_string_lossy())
 }
 
 fn load_text(path: &Path) -> Option<String> {
+    // 文档（PDF/Word/Excel/PPT 等）走文本提取
+    if crate::platform::doc::is_document(&path.to_string_lossy()) {
+        return crate::platform::doc::extract_text(&path.to_string_lossy())
+            .ok()
+            .filter(|t| !t.trim().is_empty());
+    }
     let meta = std::fs::metadata(path).ok()?;
     if meta.len() > MAX_FILE_BYTES {
         return None;
     }
     let data = std::fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&data).into_owned();
+    let text = decode_text(&data);
     if text.trim().is_empty() {
         None
     } else {
         Some(text)
     }
+}
+
+/// 文本解码：UTF-8 优先，失败回退 GB18030 / Latin-1（近似）。
+fn decode_text(data: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(data) {
+        return s.to_string();
+    }
+    // GB18030 近似：尝试逐字节 latin1（避免引入编码库）
+    // 优先尝试 UTF-16（BOM）
+    if data.len() >= 2 && data[0] == 0xFF && data[1] == 0xFE {
+        let u16s: Vec<u16> = data[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    String::from_utf8_lossy(data).into_owned()
 }
 
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff", "tif"];

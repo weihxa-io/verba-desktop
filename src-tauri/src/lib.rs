@@ -29,11 +29,84 @@ mod workspace;
 
 use tauri::Manager;
 
+/// 组装全局快捷键字符串（如 "CommandOrControl+Shift+P"）。
+pub(crate) fn shortcut_spec(key: &str, mods: &[String]) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for m in mods {
+        let p = match m.as_str() {
+            "cmd" | "command" | "super" => "CommandOrControl",
+            "ctrl" | "control" => "Control",
+            "alt" | "option" => "Alt",
+            "shift" => "Shift",
+            _ => continue,
+        };
+        parts.push(p.to_string());
+    }
+    parts.push(key.to_uppercase());
+    Some(parts.join("+"))
+}
+
+/// （重新）注册「计划/工作模式」全局快捷键。
+pub(crate) fn register_mode_shortcut(app: &tauri::AppHandle) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let _ = app.global_shortcut().unregister_all();
+    let (key, mods, disabled) = {
+        let st = app.state::<state::AppState>();
+        let s = st.settings.lock().unwrap();
+        (
+            s.workspace_mode_shortcut_key.clone(),
+            s.workspace_mode_shortcut_mods.clone(),
+            s.workspace_mode_shortcut_disabled,
+        )
+    };
+    if disabled {
+        return;
+    }
+    if let Some(spec) = shortcut_spec(&key, &mods) {
+        let handle = app.clone();
+        let _ = app.global_shortcut().on_shortcut(spec.as_str(), move |_app, _sc, event| {
+            use tauri::Emitter;
+            use tauri_plugin_global_shortcut::ShortcutState;
+            if event.state == ShortcutState::Pressed {
+                let _ = handle.emit("mode://toggle", ());
+            }
+        });
+    }
+}
+
+/// 百分号解码（用于 verba-file:// 路径）。
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// 组装命令列表（tauri-specta 据此生成 TS 类型与调用包装）。
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         commands::system::app_version,
         commands::system::ping,
+        commands::system::save_image,
+        commands::system::write_binary_base64,
+        commands::system::compose_render_done,
+        commands::system::font_count,
+        commands::system::font_clear,
         commands::system::read_text_file,
         commands::system::read_document_text,
         commands::system::write_text_file,
@@ -63,6 +136,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::conv::msg_delete,
         commands::conv::conv_set_workspace,
         commands::conv::conv_set_knowledge,
+        commands::conv::conv_set_workspace_mode,
         commands::conv::conv_set_agent,
         commands::llm::llm_chat,
         commands::llm::llm_cancel,
@@ -93,6 +167,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::customtool::customtool_secret_list,
         commands::customtool::customtool_secret_set,
         commands::customtool::customtool_secret_delete,
+        commands::customtool::customtool_secret_rename,
         commands::customtool::customtool_test,
         commands::mcp::mcp_list,
         commands::mcp::mcp_upsert,
@@ -112,6 +187,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::settings::settings_set_search_trigger_mode,
         commands::settings::settings_set_theme_accent,
         commands::settings::settings_set_theme_mode,
+        commands::settings::settings_set_image_model,
+        commands::settings::settings_set_llm_idle_timeout,
+        commands::settings::settings_set_parallel_limit,
+        commands::settings::settings_set_workflow_follow,
+        commands::settings::settings_set_mode_shortcut,
         commands::rag::rag_state,
         commands::rag::rag_set_enabled,
         commands::rag::rag_set_embedding_model,
@@ -137,12 +217,16 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::guardrail::guardrail_list,
         commands::guardrail::guardrail_upsert,
         commands::guardrail::guardrail_delete,
+        commands::guardrail::guardrail_enabled,
+        commands::guardrail::guardrail_set_enabled,
         commands::skill::skill_state,
         commands::skill::skill_set_enabled,
         commands::skill::skill_set_allow_scripts,
         commands::skill::skill_set_on,
         commands::skill::skill_write,
         commands::skill::skill_delete,
+        commands::skill::skill_export,
+        commands::skill::skill_import_url,
         commands::skill::skill_import,
         commands::skill::skill_generate,
         commands::skill::skill_write_resource,
@@ -225,6 +309,38 @@ pub fn run() {
                 _ => {}
             }
         })
+        .register_uri_scheme_protocol("verba-file", |_ctx, request| {
+            // 本地图片加载：verba-file://<percent-encoded 绝对路径>
+            let raw = percent_decode(&request.uri().path().to_string());
+            let p = std::path::Path::new(&raw);
+            match std::fs::read(p) {
+                Ok(bytes) => {
+                    let ext = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let mime = match ext.as_str() {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "webp" => "image/webp",
+                        "svg" => "image/svg+xml",
+                        _ => "application/octet-stream",
+                    };
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", mime)
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(bytes)
+                        .unwrap()
+                }
+                Err(_) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             let _ = builder.mount_events(app);
@@ -237,6 +353,17 @@ pub fn run() {
             let db = store::db::VerbaDb::open(&db_path).expect("打开 verba.sqlite 失败");
             let proxy_env = platform::proxy::system_proxy_env();
             app.manage(state::AppState::new(db, data_dir, proxy_env));
+            let _ = app.state::<state::AppState>().app_handle.set(handle.clone());
+            register_mode_shortcut(&handle);
+            {
+                let secs = app
+                    .state::<state::AppState>()
+                    .settings
+                    .lock()
+                    .unwrap()
+                    .llm_idle_timeout_secs;
+                crate::llm::sse::set_idle_timeout_secs(secs);
+            }
 
             // 知识库进度事件发送目标
             {

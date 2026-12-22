@@ -26,3 +26,17 @@ pub fn guardrail_delete(state: State<'_, AppState>, id: String) -> CmdResult<()>
     store.save(&db)?;
     Ok(())
 }
+
+#[tauri::command]
+pub fn guardrail_enabled(state: State<'_, AppState>) -> bool {
+    state.settings.lock().unwrap().guardrails_enabled
+}
+
+#[tauri::command]
+pub fn guardrail_set_enabled(state: State<'_, AppState>, value: bool) -> CmdResult<()> {
+    let db = state.db.clone();
+    let mut settings = state.settings.lock().unwrap();
+    settings.guardrails_enabled = value;
+    settings.save(&db)?;
+    Ok(())
+}

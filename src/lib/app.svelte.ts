@@ -8,12 +8,13 @@ import type {
   MessageRole,
 } from "../ipc/bindings";
 import { Transcript } from "../transcript/controller";
-import { article, isShown, streamingHead, transcriptHTML } from "../transcript/html";
+import { article, isShown, streamingHead, transcriptHTML, toolDisplayName } from "../transcript/html";
 import { markdownToHtml, escapeText } from "../transcript/markdown";
 import { initLang, wireLangEvents, t } from "./i18n.svelte";
 import { initTheme, accentHex } from "./theme.svelte";
 import { openWindow, type WindowLabel } from "./windows";
 import { baseName } from "./utils";
+import { renderCompose } from "./composeRender";
 
 export type ToolInfo = {
   name: string;
@@ -362,9 +363,10 @@ export async function initApp(): Promise<UnlistenFn[]> {
       // 仅白名单工具内联卡片（其余只走状态行文案），避免孤立转圈卡片
       if (!isShown(p.name)) return;
       if (p.status === "running") {
+        const label = p.name === "generate_image" ? t("正在生成图片…") : toolDisplayName(p.name);
         const html =
           `<article class="msg tool" data-id="${p.id}"><details class="toolcard">` +
-          `<summary>${escapeText(p.name)}<span class="spacer"></span><span class="mini-spin"></span></summary>` +
+          `<summary>${escapeText(label)}<span class="spacer"></span><span class="mini-spin"></span></summary>` +
           `<pre class="tool-detail">${escapeText(t("运行中…"))}</pre></details></article>`;
         transcript.upsert(p.id, html);
       } else {
@@ -391,6 +393,11 @@ export async function initApp(): Promise<UnlistenFn[]> {
     await listen("tool://confirm", (e) => {
       const p = e.payload as { callId: string; title: string; message: string; detail?: string | null };
       app.confirmReq = p;
+    }),
+  );
+  un.push(
+    await listen("compose://render", (e) => {
+      void renderCompose(e.payload as any);
     }),
   );
   un.push(

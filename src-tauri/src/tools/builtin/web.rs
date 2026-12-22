@@ -55,6 +55,11 @@ pub async fn web_fetch(arguments: &str) -> String {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return t("抓取失败：网址需以 http/https 开头", "Fetch failed: URL must start with http/https").to_string();
     }
+    // 优先用 Firecrawl（Markdown，保真），未配置则回退直接抓取
+    if let Some(md) = crate::search::providers::scrape(&url).await {
+        let truncated: String = md.chars().take(8000).collect();
+        return format!("{} {}：\n\n{}", t("以下为", "Content of"), url, truncated);
+    }
     let client = crate::platform::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(20))
         .build();

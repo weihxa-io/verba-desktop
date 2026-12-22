@@ -80,7 +80,7 @@ pub fn build_payload_with(
     }
     if let Some(sum) = summary {
         if !sum.is_empty() {
-            system_parts.push(format!("此前对话摘要：\n{sum}"));
+            system_parts.push(format!("此前对话摘要：\n{}", strip_images(sum)));
         }
     }
 
@@ -127,6 +127,8 @@ mod tests {
             max_tokens: None,
             max_context_characters: budget,
             settings_initialized: true,
+            supports_vision: false,
+            image_size: None,
         }
     }
 
@@ -167,13 +169,37 @@ mod tests {
 }
 
 fn capped(message: &Message, limit: usize) -> Message {
-    if message.content.chars().count() > limit {
+    let mut content = strip_images(&message.content);
+    // 模型自写的 HTML/大产物：上下文里只留少量预览，避免撑大上下文拖慢生成
+    if message.role == MessageRole::Assistant {
+        let lower = content.to_ascii_lowercase();
+        if lower.contains("<html")
+            || lower.contains("<!doctype")
+            || lower.contains("<style")
+            || lower.contains("<svg")
+        {
+            let cap = 1200;
+            if content.chars().count() > cap {
+                content = content.chars().take(cap).collect::<String>()
+                    + "\n…（已生成网页/文档内容，此处省略）";
+            }
+        }
+    }
+    if content.chars().count() > limit {
         let mut copy = message.clone();
-        copy.content = message.content.chars().take(limit).collect::<String>() + "…";
+        copy.content = content.chars().take(limit).collect::<String>() + "…";
         copy
     } else {
-        message.clone()
+        let mut copy = message.clone();
+        copy.content = content;
+        copy
     }
+}
+
+/// 历史/摘要送入模型时，把图片 markdown 替换为 `[图片]` 占位（不回传字节/不浪费 token）。
+pub fn strip_images(text: &str) -> String {
+    let re = regex::Regex::new(r"!\[[^\]]*\]\([^)]*\)").unwrap();
+    re.replace_all(text, "[图片]").into_owned()
 }
 
 /// 工具使用规范（与旧版 LLMService.toolUsageInstruction 一致）。

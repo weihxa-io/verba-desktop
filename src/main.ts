@@ -8,6 +8,7 @@ import UsageWindow from "./managers/UsageWindow.svelte";
 import AboutWindow from "./managers/AboutWindow.svelte";
 import WorkflowHistoryWindow from "./managers/WorkflowHistoryWindow.svelte";
 import WorkflowHelpWindow from "./managers/WorkflowHelpWindow.svelte";
+import ImageViewerWindow from "./managers/ImageViewerWindow.svelte";
 
 import { applyTheme, initTheme, wireThemeEvents } from "./lib/theme.svelte";
 
@@ -40,6 +41,9 @@ switch (which) {
     break;
   case "workflow-help":
     mount(WorkflowHelpWindow, { target });
+    break;
+  case "image-viewer":
+    mount(ImageViewerWindow, { target });
     break;
   default:
     mount(Shell, { target });

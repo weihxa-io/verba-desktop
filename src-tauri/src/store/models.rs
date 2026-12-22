@@ -150,6 +150,12 @@ pub struct ModelConfig {
     pub max_context_characters: i64,
     #[serde(default)]
     pub settings_initialized: bool,
+    /// 是否支持图片输入（多模态）
+    #[serde(default)]
+    pub supports_vision: bool,
+    /// 图片模型默认尺寸（如 "1024x1024"）
+    #[serde(default)]
+    pub image_size: Option<String>,
 }
 
 fn def_max_ctx() -> i64 {
@@ -268,6 +274,9 @@ pub struct Conversation {
     pub workspace_path: Option<String>,
     #[serde(default)]
     pub knowledge_enabled: Option<bool>,
+    /// 工作区模式："plan" / "work" / None（None 视为 work）
+    #[serde(default)]
+    pub workspace_mode: Option<String>,
 }
 
 fn def_title() -> String {
@@ -290,6 +299,7 @@ impl Conversation {
             agent_id: None,
             workspace_path: None,
             knowledge_enabled: None,
+            workspace_mode: None,
         }
     }
 }

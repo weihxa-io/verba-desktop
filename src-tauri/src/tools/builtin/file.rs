@@ -582,7 +582,7 @@ pub async fn save_file(arguments: &str, reporter: &Reporter) -> String {
     result
 }
 
-fn output_directory() -> PathBuf {
+pub(crate) fn output_directory() -> PathBuf {
     let base = dirs_documents();
     base.join(t("知言输出", "Verba Output"))
 }

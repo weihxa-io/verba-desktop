@@ -47,6 +47,16 @@ pub async fn run_task(
     reporter: &Reporter,
     cancel: Arc<AtomicBool>,
 ) -> String {
+    run_task_with(arguments, context, reporter, cancel, None).await
+}
+
+pub async fn run_task_with(
+    arguments: &str,
+    context: &ToolContext,
+    reporter: &Reporter,
+    cancel: Arc<AtomicBool>,
+    saved: Option<WorkspaceCommandConfig>,
+) -> String {
     if !context.allow_shell {
         return t("运行命令未启用（可在「设置 → 工作区」开启）。", "Running commands is disabled.").to_string();
     }
@@ -57,7 +67,10 @@ pub async fn run_task(
     let Some(action) = args::string(arguments, "action").and_then(|s| ProjectAction::parse(&s)) else {
         return t("运行失败：action 必须是 build / test / run / lint 之一。", "Run failed: action must be build/test/run/lint.").to_string();
     };
-    let config = WorkspaceCommandConfig::detected(&root);
+    // 优先使用用户保存的命令配置，其次自动探测
+    let config = saved
+        .filter(|c| c.command(action).is_some())
+        .unwrap_or_else(|| WorkspaceCommandConfig::detected(&root));
     let Some(command) = config.command(action) else {
         return format!(
             "{}「{}」{}",

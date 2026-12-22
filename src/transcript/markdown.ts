@@ -1,6 +1,20 @@
 // Markdown → HTML：移植旧版 MarkdownHTML.swift，产出与消息区 style.css 完全匹配的标记。
 import DOMPurify from "dompurify";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../lib/i18n.svelte";
+
+/** 把本地图片引用（verba-file:// 或绝对路径）转成可在 WebView 加载的 asset URL。 */
+export function localImageSrc(ref: string): string {
+  if (ref.startsWith("verba-file://")) {
+    try {
+      const p = decodeURIComponent(ref.slice("verba-file://".length));
+      return convertFileSrc(p);
+    } catch {
+      return ref;
+    }
+  }
+  return ref;
+}
 
 type Block =
   | { kind: "heading"; level: number; text: string }
@@ -211,6 +225,7 @@ export function inline(text: string): string {
       s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
       s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
       s = s.replace(/(?<![*\w])\*([^*]+)\*(?!\w)/g, "<em>$1</em>");
+      s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt, url) => `<img class="mdimg" src="${localImageSrc(url)}" data-ref="${url}" alt="${alt}">`);
       s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
       out += s;
     }
@@ -259,5 +274,7 @@ export function markdownToHtml(text: string): string {
   const raw = parseBlocks(text).map(renderBlock).join("");
   return DOMPurify.sanitize(raw, {
     ADD_ATTR: ["data-act", "data-copy", "data-id", "data-path", "data-jump", "data-ref", "target"],
+    ALLOWED_URI_REGEXP:
+      /^(?:(?:https?|mailto|tel|asset|verba-file|data|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   });
 }

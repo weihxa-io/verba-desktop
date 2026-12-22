@@ -247,8 +247,15 @@
 
   toBottom.addEventListener("click", function () { scrollToBottom(true); });
 
-  transcript.addEventListener("click", function (ev) {
-    var jump = ev.target.closest("[data-jump]");
+  transcript.addEventListener("contextmenu", function (ev) {
+    var img = ev.target.closest("img.kb-img, img.mdimg");
+    if (img) {
+      ev.preventDefault();
+      post({ type: "saveImage", src: img.getAttribute("data-ref") || img.src });
+    }
+  });
+
+  transcript.addEventListener("click", function (ev) {    var jump = ev.target.closest("[data-jump]");
     if (jump) {
       var target = transcript.querySelector('article.msg[data-id="' + CSS.escape(jump.getAttribute("data-jump")) + '"]');
       if (target) {
@@ -259,10 +266,10 @@
       return;
     }
 
-    var img = ev.target.closest("img.kb-img");
+    var img = ev.target.closest("img.kb-img, img.mdimg");
     if (img) {
-      var grid = img.closest(".kb-grid");
-      var imgs = grid ? Array.prototype.slice.call(grid.querySelectorAll("img.kb-img")) : [img];
+      var grid = img.closest(".kb-grid, .img-grid");
+      var imgs = grid ? Array.prototype.slice.call(grid.querySelectorAll("img.kb-img, img.mdimg")) : [img];
       var refs = imgs.map(function (x) { return x.getAttribute("data-ref") || x.src; });
       post({ type: "openImage", images: refs, index: Math.max(0, imgs.indexOf(img)) });
       return;
@@ -289,6 +296,5 @@
   });
 
   setInterval(function () { window.verba.tickDurations(); }, 1000);
-
   updateToBottom();
 })();

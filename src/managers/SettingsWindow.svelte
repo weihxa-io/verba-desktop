@@ -23,8 +23,16 @@
   let languageMode = $state("system");
   let notificationsEnabled = $state(true);
   let maxConcurrent = $state(3);
-  let followNode = $state(localStorage.getItem("wf.follow") !== "0");
+  let parallelLimit = $state(3);
+  let followNode = $state(true);
   let summaryModelId: string | null = $state(null);
+  let imageModelId: string | null = $state(null);
+  let fontCount = $state(0);
+  let llmIdle = $state(180);
+  let modeKey = $state("P");
+  let modeMods: string[] = $state(["cmd", "shift"]);
+  let modeDisabled = $state(false);
+  let recordingShortcut = $state(false);
   let searchResultCount = $state(5);
   let searchTriggerMode = $state("auto");
   let searchKind = $state("none");
@@ -72,6 +80,8 @@
   let mTopP = $state("");
   let mMaxTokens = $state("");
   let mMaxCtx = $state("8000");
+  let mVision = $state(false);
+  let mSize = $state("");
 
   const baseUrlValid = $derived.by(() => {
     const v = pBase.trim();
@@ -91,6 +101,18 @@
     languageMode = s.languageMode;
     notificationsEnabled = s.notificationsEnabled;
     maxConcurrent = s.maxConcurrentWorkflows;
+    parallelLimit = s.toolsParallelLimit;
+    followNode = s.workflowFollowRunning;
+    imageModelId = s.imageModelId;
+    llmIdle = s.llmIdleTimeoutSecs ?? 180;
+    try {
+      fontCount = await commands.fontCount();
+    } catch {
+      /* ignore */
+    }
+    modeKey = (s.workspaceModeShortcutKey || "p").toUpperCase();
+    modeMods = s.workspaceModeShortcutMods ?? ["cmd", "shift"];
+    modeDisabled = s.workspaceModeShortcutDisabled;
     setI18nLang(s.languageEnglish);
     summaryModelId = s.summaryModelId;
     searchResultCount = s.searchResultCount;
@@ -255,6 +277,8 @@
     mKind = "chat";
     mTools = true;
     mMaxCtx = "8000";
+    mVision = false;
+    mSize = "";
     mProvider = providerId ?? providers[0]?.id ?? "";
     modelSheet = true;
   }
@@ -270,6 +294,8 @@
     mTopP = m.topP?.toString() ?? "";
     mMaxTokens = m.maxTokens?.toString() ?? "";
     mMaxCtx = String(m.maxContextCharacters);
+    mVision = m.supportsVision ?? false;
+    mSize = m.imageSize ?? "";
     modelSheet = true;
   }
   function num(s: string): number | null {
@@ -294,6 +320,8 @@
       maxTokens: num(mMaxTokens),
       maxContextCharacters: Math.max(Number(mMaxCtx) || 8000, 1),
       settingsInitialized: true,
+      supportsVision: mVision,
+      imageSize: mSize.trim() || null,
     });
     modelSheet = false;
     await load();
@@ -310,8 +338,29 @@
     summaryModelId = id || null;
     await commands.settingsSetSummaryModel(summaryModelId);
   }
+  async function setImageModel(id: string) {
+    imageModelId = id || null;
+    await commands.settingsSetImageModel(imageModelId);
+  }
+  async function setParallel(v: number) {
+    parallelLimit = Math.min(8, Math.max(1, v));
+    await commands.settingsSetParallelLimit(parallelLimit);
+  }
+  async function setLlmIdle(v: number) {
+    llmIdle = Math.min(1800, Math.max(30, v));
+    await commands.settingsSetLlmIdleTimeout(llmIdle);
+  }
+  async function setFollow(v: boolean) {
+    followNode = v;
+    localStorage.setItem("wf.follow", v ? "1" : "0");
+    await commands.settingsSetWorkflowFollow(v);
+  }
+  async function setModeShortcut() {
+    await commands.settingsSetModeShortcut(modeKey.toLowerCase(), modeMods, modeDisabled);
+  }
 
   const chatModels = $derived(models.filter((m) => m.kind === "chat"));
+  const imageModels = $derived(models.filter((m) => m.kind === "image"));
   function modelsFor(pid: string) {
     return models.filter((m) => m.providerID === pid);
   }
@@ -486,7 +535,49 @@
           <span>{t("工作流并发上限")}</span>
           <Stepper value={maxConcurrent} min={1} max={20} onchange={setMaxConcurrent} />
         </div>
-        <div class={rowCls}><span>{t("运行视图跟随当前节点")}</span><Toggle checked={followNode} onchange={(v) => { followNode = v; localStorage.setItem("wf.follow", v ? "1" : "0"); }} /></div>
+        <div class={rowCls}>
+          <span>{t("并行工具上限（生成图片 / 并行迭代）")}</span>
+          <Stepper value={parallelLimit} min={1} max={8} onchange={setParallel} />
+        </div>
+        <div class={rowCls}>
+          <span>{t("请求超时（秒，长时间无响应则中止）")}</span>
+          <input class={inlineCls} type="number" value={llmIdle} min="30" max="1800" onchange={(e: Event) => setLlmIdle(Number((e.target as HTMLInputElement).value) || 180)} />
+        </div>
+        <div class={rowCls}><span>{t("运行视图跟随当前节点")}</span><Toggle checked={followNode} onchange={setFollow} /></div>
+        <div class={rowCls}>
+          <span>{t("字体")}</span>
+          <div class="flex items-center gap-2">
+            <span class="text-[12px] text-muted-foreground">{fontCount}</span>
+            <Button size="sm" onclick={async () => { await commands.fontClear(); fontCount = await commands.fontCount(); }}>{t("清空")}</Button>
+          </div>
+        </div>
+        <div class={rowCls}>
+          <span>{t("计划/工作模式快捷键")}</span>
+          <div class="flex items-center gap-2">
+            <button class={inlineCls}
+              onclick={() => (recordingShortcut = true)}
+              onkeydown={(e) => {
+                if (!recordingShortcut) return;
+                e.preventDefault();
+                const k = e.key;
+                if (k === "Escape") { recordingShortcut = false; return; }
+                if (["Shift", "Control", "Alt", "Meta"].includes(k)) return;
+                const mods: string[] = [];
+                if (e.metaKey) mods.push("cmd");
+                if (e.ctrlKey) mods.push("ctrl");
+                if (e.altKey) mods.push("alt");
+                if (e.shiftKey) mods.push("shift");
+                modeMods = mods;
+                modeKey = k.length === 1 ? k.toUpperCase() : k;
+                recordingShortcut = false;
+                void setModeShortcut();
+              }}
+              tabindex="0">
+              {recordingShortcut ? t("按下快捷键…") : (modeDisabled ? t("已禁用") : `${modeMods.join("+")}+${modeKey}`)}
+            </button>
+            <Toggle checked={!modeDisabled} onchange={(v) => { modeDisabled = !v; void setModeShortcut(); }} />
+          </div>
+        </div>
       </div>
     </section>
 
@@ -548,6 +639,13 @@
             {#each chatModels as m (m.id)}<option value={m.id}>{m.displayName}</option>{/each}
           </select>
         </div>
+        <div class={rowCls}>
+          <span>{t("默认图片模型")}</span>
+          <select class={inlineCls} value={imageModelId ?? ""} onchange={(e: Event) => setImageModel((e.target as HTMLSelectElement).value)}>
+            <option value="">{t("未配置（不启用生成图片）")}</option>
+            {#each imageModels as m (m.id)}<option value={m.id}>{m.displayName}</option>{/each}
+          </select>
+        </div>
         <div class="px-3.5 py-2"><Button onclick={() => addModel()}><Icon name="plus" size={14} /> {t("添加模型")}</Button></div>
       </div>
     </section>
@@ -586,7 +684,17 @@
     <Field label="Top P" bind:value={mTopP} placeholder="留空使用服务端默认" />
     <Field label="Max Tokens" bind:value={mMaxTokens} placeholder="留空使用服务端默认" />
     <Field label="最大上下文字符数" bind:value={mMaxCtx} type="number" />
-    <label class="flex flex-col gap-1 text-xs text-muted-foreground"><span>{t("描述")}</span><textarea class="resize-y rounded-md border border-input bg-background p-2 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/35" bind:value={mPrompt} rows="3"></textarea></label>
+    <div class="flex items-center justify-between gap-2.5 text-[13px]"><span>{t("支持图片输入（多模态）")}</span><Toggle checked={mVision} onchange={(v) => (mVision = v)} /></div>
+    <label class="flex flex-col gap-1 text-xs text-muted-foreground"><span>{t("系统提示词")}</span><textarea class="resize-y rounded-md border border-input bg-background p-2 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/35" bind:value={mPrompt} rows="3"></textarea></label>
+  {:else if mKind === "image"}
+    <label class="flex flex-col gap-1 text-xs text-muted-foreground"><span>{t("默认尺寸（如 1024x1024）")}</span>
+      <select class={inlineCls} value={mSize} onchange={(e) => (mSize = (e.currentTarget as HTMLSelectElement).value)}>
+        <option value="">{t("默认（1024x1024）")}</option>
+        {#each ["1024x1024","1200x800","800x1200","1152x864","864x1152","1344x768","768x1344","1792x1024","1024x1792"] as sz (sz)}
+          <option value={sz}>{sz}</option>
+        {/each}
+      </select>
+    </label>
   {/if}
   <div slot="footer" class="flex items-center gap-2">
     <Button onclick={() => (modelSheet = false)}>{t("取消")}</Button>

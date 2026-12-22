@@ -24,6 +24,10 @@ pub fn string(arguments: &str, key: &str) -> Option<String> {
     }
 }
 
+pub fn value(arguments: &str, key: &str) -> Option<Value> {
+    object(arguments).get(key).cloned()
+}
+
 pub fn double(arguments: &str, key: &str) -> Option<f64> {
     match object(arguments).get(key) {
         Some(Value::Number(n)) => n.as_f64(),

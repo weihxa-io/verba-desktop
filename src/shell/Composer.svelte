@@ -84,6 +84,7 @@
   async function clearWorkspace() {
     if (!app.selectedId) return;
     await commands.convSetWorkspace(app.selectedId, null);
+    await commands.convSetWorkspaceMode(app.selectedId, null);
     await reloadAll();
   }
   async function openWorkspaceSettings() {

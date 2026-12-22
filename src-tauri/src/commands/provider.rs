@@ -83,6 +83,8 @@ pub fn model_add(
         max_tokens: None,
         max_context_characters: 8000,
         settings_initialized: false,
+        supports_vision: false,
+        image_size: None,
     };
     let added = state.providers.lock().unwrap().add_model(model)?;
     notify_models_changed(&app);

@@ -5764,15 +5764,20 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "verba"
-version = "0.6.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "block2",
  "chrono",
  "chrono-tz",
  "futures-util",
  "keyring",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "pdf-extract",
  "quick-xml 0.36.2",
  "regex",
@@ -5803,6 +5808,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webview2-com",
  "windows 0.58.0",
  "zip 2.6.1",
 ]

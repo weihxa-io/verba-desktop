@@ -452,17 +452,41 @@ impl Runner {
         model: &str,
         prompt: String,
     ) -> Result<String, String> {
-        let defs = {
-            let st = self.app.state::<AppState>();
-            let settings = st.settings.lock().unwrap().clone();
-            crate::tools::registry::all_definitions(&st, &settings, None).await
+        let st = self.app.state::<AppState>();
+        let settings = st.settings.lock().unwrap().clone();
+        // 智能体节点：按节点的限定工具/技能收窄工具集
+        let node_agent = crate::agents::AgentConfig {
+            id: "wf-node".to_string(),
+            name: String::new(),
+            symbol: String::new(),
+            system_prompt: String::new(),
+            model_config_id: None,
+            tool_ids: node.tool_ids.clone(),
+            skill_ids: node.skill_ids.clone(),
+            delegation: false,
+            override_model_prompt: false,
+            is_builtin: false,
         };
+        let defs = crate::tools::registry::all_definitions(&st, &settings, Some(&node_agent)).await;
         let tools = if defs.is_empty() { None } else { Some(defs) };
+        // 技能：把该节点限定技能的指令与资源清单注入 system
         let mut sys = String::new();
-        if !sys.is_empty() {
-            sys.push('\n');
+        if let Some(ids) = &node.skill_ids {
+            let s = st.skills.lock().unwrap();
+            for id in ids {
+                if let Some(sk) = s.find(id) {
+                    sys.push_str(&format!("技能「{}」：\n{}\n", sk.name, sk.instructions));
+                    if !sk.resources.is_empty() {
+                        sys.push_str(&format!("（可用资源文件：{}）\n", sk.resources.join(", ")));
+                    }
+                    sys.push('\n');
+                }
+            }
         }
         let mut messages: Vec<Message> = Vec::new();
+        if !sys.trim().is_empty() {
+            messages.push(Message::new(MessageRole::System, sys.clone()));
+        }
         messages.push(Message::new(MessageRole::User, prompt));
         let mut acc = String::new();
         let context = self.tool_context();

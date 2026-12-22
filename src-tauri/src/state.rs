@@ -59,6 +59,10 @@ pub struct AppState {
     pub workflow_sem: Arc<tokio::sync::Semaphore>,
     /// 进行中的工作流运行：runId -> 取消标志
     pub workflow_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// compose_document 前端渲染回传：requestId -> 结果
+    pub compose_renders: Mutex<HashMap<String, tokio::sync::oneshot::Sender<(bool, String)>>>,
+    /// 应用句柄（用于需要 emit 的命令）
+    pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
 }
 
 impl AppState {
@@ -105,6 +109,8 @@ impl AppState {
             workflow_confirms: Mutex::new(HashMap::new()),
             workflow_sem: Arc::new(tokio::sync::Semaphore::new(concurrent)),
             workflow_cancels: Mutex::new(HashMap::new()),
+            compose_renders: Mutex::new(HashMap::new()),
+            app_handle: std::sync::OnceLock::new(),
         }
     }
 }

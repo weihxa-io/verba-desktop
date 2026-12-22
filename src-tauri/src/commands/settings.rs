@@ -18,6 +18,13 @@ pub struct SettingsDto {
     pub tools_max_loops: i64,
     pub theme_accent: String,
     pub theme_mode: String,
+    pub image_model_id: Option<String>,
+    pub tools_parallel_limit: i64,
+    pub workflow_follow_running: bool,
+    pub workspace_mode_shortcut_key: String,
+    pub workspace_mode_shortcut_mods: Vec<String>,
+    pub workspace_mode_shortcut_disabled: bool,
+    pub llm_idle_timeout_secs: u64,
 }
 
 #[tauri::command]
@@ -34,6 +41,13 @@ pub fn settings_get(state: State<'_, AppState>) -> SettingsDto {
         tools_max_loops: s.tools_max_loops.clamp(1, 50),
         theme_accent: s.theme_accent.clone(),
         theme_mode: s.theme_mode.clone(),
+        image_model_id: s.image_model_id.clone(),
+        tools_parallel_limit: s.tools_parallel_limit.clamp(1, 8),
+        workflow_follow_running: s.workflow_follow_running,
+        workspace_mode_shortcut_key: s.workspace_mode_shortcut_key.clone(),
+        workspace_mode_shortcut_mods: s.workspace_mode_shortcut_mods.clone(),
+        workspace_mode_shortcut_disabled: s.workspace_mode_shortcut_disabled,
+        llm_idle_timeout_secs: s.llm_idle_timeout_secs,
     }
 }
 
@@ -153,3 +167,72 @@ pub fn settings_set_search_trigger_mode(state: State<'_, AppState>, mode: String
     settings.save(&db)?;
     Ok(())
 }
+
+#[tauri::command]
+pub fn settings_set_image_model(state: State<'_, AppState>, id: Option<String>) -> CmdResult<()> {
+    let db = state.db.clone();
+    let mut settings = state.settings.lock().unwrap();
+    settings.image_model_id = id;
+    settings.save(&db)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn settings_set_llm_idle_timeout(state: State<'_, AppState>, secs: u64) -> CmdResult<()> {
+    let db = state.db.clone();
+    let v = secs.clamp(30, 1800);
+    let mut settings = state.settings.lock().unwrap();
+    settings.llm_idle_timeout_secs = v;
+    settings.save(&db)?;
+    drop(settings);
+    crate::llm::sse::set_idle_timeout_secs(v);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn settings_set_parallel_limit(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    value: i64,
+) -> CmdResult<()> {
+    use tauri::Emitter;
+    let db = state.db.clone();
+    let mut settings = state.settings.lock().unwrap();
+    settings.tools_parallel_limit = value.clamp(1, 8);
+    settings.save(&db)?;
+    drop(settings);
+    let _ = app.emit("settings://changed", serde_json::json!({ "parallelLimit": value.clamp(1, 8) }));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn settings_set_workflow_follow(
+    state: State<'_, AppState>,
+    value: bool,
+) -> CmdResult<()> {
+    let db = state.db.clone();
+    let mut settings = state.settings.lock().unwrap();
+    settings.workflow_follow_running = value;
+    settings.save(&db)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn settings_set_mode_shortcut(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    key: String,
+    mods: Vec<String>,
+    disabled: bool,
+) -> CmdResult<()> {
+    let db = state.db.clone();
+    let mut settings = state.settings.lock().unwrap();
+    settings.workspace_mode_shortcut_key = key;
+    settings.workspace_mode_shortcut_mods = mods;
+    settings.workspace_mode_shortcut_disabled = disabled;
+    settings.save(&db)?;
+    drop(settings);
+    crate::register_mode_shortcut(&app);
+    Ok(())
+}
+

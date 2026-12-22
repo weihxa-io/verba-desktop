@@ -96,6 +96,19 @@ pub fn conv_set_knowledge(
 }
 
 #[tauri::command]
+pub fn conv_set_workspace_mode(
+    state: State<'_, AppState>,
+    id: String,
+    mode: Option<String>,
+) -> CmdResult<()> {
+    if let Some(mut conv) = state.db.conversation_by_id(&id)? {
+        conv.workspace_mode = mode.filter(|m| m == "plan" || m == "work");
+        state.db.upsert_conversation(&conv)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn msg_append(
     state: State<'_, AppState>,
     conversation_id: String,

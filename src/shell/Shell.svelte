@@ -39,10 +39,40 @@
   }
 
   let unlisten: UnlistenFn[] = [];
+  let modeKey = $state("p");
+  let modeMods: string[] = $state(["cmd", "shift"]);
+  let modeDisabled = $state(false);
+  async function togglePlanWork() {
+    const { commands } = await import("../ipc");
+    const c = app.conversations.find((x) => x.id === app.selectedId) as any;
+    if (!c?.workspacePath || !app.selectedId) return;
+    if ((app.assistant?.[app.selectedId] ?? null)) return;
+    const next = c.workspaceMode === "plan" ? "work" : "plan";
+    await commands.convSetWorkspaceMode(app.selectedId, next);
+    const { reloadAll } = await import("../lib/app.svelte");
+    await reloadAll();
+  }
   function onKeydown(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
       e.preventDefault();
       void newConversation();
+      return;
+    }
+    if (!modeDisabled) {
+      const needCmd = modeMods.includes("cmd");
+      const needShift = modeMods.includes("shift");
+      const needAlt = modeMods.includes("alt");
+      const needCtrl = modeMods.includes("ctrl");
+      if (
+        e.key.toLowerCase() === modeKey.toLowerCase() &&
+        e.metaKey === needCmd &&
+        e.shiftKey === needShift &&
+        e.altKey === needAlt &&
+        e.ctrlKey === needCtrl
+      ) {
+        e.preventDefault();
+        void togglePlanWork();
+      }
     }
   }
   onMount(() => {
@@ -50,11 +80,21 @@
     void (async () => {
       unlisten = await initApp();
       void wireWorkflowEvents();
+      try {
+        const { commands } = await import("../ipc");
+        const s = await commands.settingsGet();
+        modeKey = s.workspaceModeShortcutKey || "p";
+        modeMods = s.workspaceModeShortcutMods ?? ["cmd", "shift"];
+        modeDisabled = s.workspaceModeShortcutDisabled;
+      } catch {
+        /* ignore */
+      }
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       const win = getCurrentWindow();
       void win.setTitle(t("知言"));
       const { listen } = await import("@tauri-apps/api/event");
       unlisten.push(await listen("lang://changed", () => { void win.setTitle(t("知言")); }));
+      unlisten.push(await listen("mode://toggle", () => { void togglePlanWork(); }));
       unlisten.push(
         await win.onDragDropEvent(async (e) => {
           if (e.payload.type !== "drop") return;

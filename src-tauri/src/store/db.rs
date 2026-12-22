@@ -41,7 +41,8 @@ impl VerbaDb {
             CREATE TABLE IF NOT EXISTS conversations(
               id TEXT PRIMARY KEY, title TEXT, kind TEXT, model_config_id TEXT,
               created_at REAL, updated_at REAL, summary TEXT, summary_cutoff_message_id TEXT,
-              agent_mode INTEGER, agent_id TEXT, workspace_path TEXT, knowledge_enabled INTEGER);
+              agent_mode INTEGER, agent_id TEXT, workspace_path TEXT, knowledge_enabled INTEGER,
+              workspace_mode TEXT);
 
             CREATE TABLE IF NOT EXISTS messages(
               id TEXT PRIMARY KEY, conversation_id TEXT, ord INTEGER, role TEXT, content TEXT,
@@ -73,6 +74,7 @@ impl VerbaDb {
         ensure_column(&conn, "messages", "knowledge_source_names", "BLOB")?;
         ensure_column(&conn, "workflow_runs", "artifacts_json", "TEXT")?;
         ensure_column(&conn, "workflow_runs", "graph_json", "TEXT")?;
+        ensure_column(&conn, "conversations", "workspace_mode", "TEXT")?;
         Ok(())
     }
 
@@ -102,7 +104,7 @@ impl VerbaDb {
     pub fn load_conversations(&self) -> AppResult<Vec<Conversation>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, title, kind, model_config_id, created_at, updated_at, summary, summary_cutoff_message_id, agent_mode, agent_id, workspace_path, knowledge_enabled FROM conversations;",
+            "SELECT id, title, kind, model_config_id, created_at, updated_at, summary, summary_cutoff_message_id, agent_mode, agent_id, workspace_path, knowledge_enabled, workspace_mode FROM conversations;",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(Conversation {
@@ -124,6 +126,7 @@ impl VerbaDb {
                 knowledge_enabled: row
                     .get::<_, Option<i64>>(11)?
                     .map(|v| v != 0),
+                workspace_mode: row.get(12)?,
             })
         })?;
         let mut conversations: Vec<Conversation> = rows.collect::<Result<_, _>>()?;
@@ -143,7 +146,7 @@ impl VerbaDb {
     pub fn upsert_conversation(&self, c: &Conversation) -> AppResult<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT OR REPLACE INTO conversations(id, title, kind, model_config_id, created_at, updated_at, summary, summary_cutoff_message_id, agent_mode, agent_id, workspace_path, knowledge_enabled) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12);",
+            "INSERT OR REPLACE INTO conversations(id, title, kind, model_config_id, created_at, updated_at, summary, summary_cutoff_message_id, agent_mode, agent_id, workspace_path, knowledge_enabled, workspace_mode) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13);",
             params![
                 c.id,
                 c.title,
@@ -157,6 +160,7 @@ impl VerbaDb {
                 c.agent_id,
                 c.workspace_path,
                 c.knowledge_enabled.map(|v| v as i64),
+                c.workspace_mode,
             ],
         )?;
         Ok(())

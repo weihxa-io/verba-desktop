@@ -133,6 +133,26 @@ const BUNDLED: &[(&str, &str, &str)] = &[
         include_str!("../../resources/skills/html-report/SKILL.md"),
         include_str!("../../resources/skills/html-report/SKILL.en.md"),
     ),
+    (
+        "translate",
+        include_str!("../../resources/skills/translate/SKILL.md"),
+        include_str!("../../resources/skills/translate/SKILL.en.md"),
+    ),
+    (
+        "summarize",
+        include_str!("../../resources/skills/summarize/SKILL.md"),
+        include_str!("../../resources/skills/summarize/SKILL.en.md"),
+    ),
+    (
+        "data-analysis",
+        include_str!("../../resources/skills/data-analysis/SKILL.md"),
+        include_str!("../../resources/skills/data-analysis/SKILL.en.md"),
+    ),
+    (
+        "picture-book",
+        include_str!("../../resources/skills/picture-book/SKILL.md"),
+        include_str!("../../resources/skills/picture-book/SKILL.en.md"),
+    ),
 ];
 
 const IGNORED: &[&str] = &["SKILL.md", "SKILL.en.md"];
@@ -218,6 +238,7 @@ fn bundled_skills() -> Vec<Skill> {
 fn bundled_resources(id: &str) -> Vec<String> {
     match id {
         "html-report" => vec!["report.css".to_string()],
+        "picture-book" => vec!["book.css".to_string()],
         _ => Vec::new(),
     }
 }
@@ -226,6 +247,7 @@ fn bundled_resources(id: &str) -> Vec<String> {
 fn bundled_resource_content(id: &str, filename: &str) -> Option<&'static str> {
     match (id, filename) {
         ("html-report", "report.css") => Some(include_str!("../../resources/skills/html-report/report.css")),
+        ("picture-book", "book.css") => Some(include_str!("../../resources/skills/picture-book/book.css")),
         _ => None,
     }
 }

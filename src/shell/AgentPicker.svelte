@@ -7,7 +7,7 @@
   import { cn } from "$lib/utils";
   import Icon from "../ui/Icon.svelte";
 
-  let agents: { id: string; name: string; symbol: string }[] = $state([]);
+  let agents: { id: string; name: string; symbol: string; modelConfigID?: string | null }[] = $state([]);
   let open = $state(false);
 
   const conv = $derived(app.conversations.find((c) => c.id === app.selectedId));
@@ -21,6 +21,9 @@
     open = false;
     if (!app.selectedId) return;
     await commands.convSetAgent(app.selectedId, id);
+    // 选中智能体时，若其绑定了模型则切换会话模型（对齐旧版）
+    const agent = id ? agents.find((a) => a.id === id) : null;
+    if (agent?.modelConfigID) await commands.convSetModel(app.selectedId, agent.modelConfigID);
     await reloadAll();
   }
 </script>

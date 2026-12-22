@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS kv(store TEXT PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS conversations(
   id TEXT PRIMARY KEY, title TEXT, kind TEXT, model_config_id TEXT,
   created_at REAL, updated_at REAL, summary TEXT, summary_cutoff_message_id TEXT,
-  agent_mode INTEGER, agent_id TEXT, workspace_path TEXT, knowledge_enabled INTEGER);
+  agent_mode INTEGER, agent_id TEXT, workspace_path TEXT, knowledge_enabled INTEGER,
+  workspace_mode TEXT);
 
 CREATE TABLE IF NOT EXISTS messages(
   id TEXT PRIMARY KEY, conversation_id TEXT, ord INTEGER, role TEXT, content TEXT,
@@ -57,6 +58,11 @@ CREATE TABLE IF NOT EXISTS notes(source TEXT PRIMARY KEY, title TEXT, content TE
 
 > 复合字段（`tool_calls` / `knowledge_*`）为 JSON 编码的 BLOB，字段顺序/类型参照旧仓 `VerbaDB.upsertMessage`。
 > 迁移：旧版 `*.json`（conversations/messages/usage/rag.json 等）读取后写入对应表，旧文件改名 `.bak`。
+>
+> **0.7.0 增列/字段（容错，旧数据兼容）**：
+> - `conversations.workspace_mode TEXT`：`"plan"`/`"work"`/NULL（NULL 视为 `work`）。
+> - `ModelConfig`（KV `providers`）新增：`supportsVision: bool`（默认 false）、`imageSize: String?`。
+> - 设置键（KV `settings`）：`imageModelID: String?`、`toolsParallelLimit: Int`（1–8，默认 3）、`workflowFollowRunning: Bool`（默认 true）、`workspaceModeShortcutKey/Mods/Disabled`（默认 `p` + cmd+shift）。
 
 ### 1b. 工作流契约
 

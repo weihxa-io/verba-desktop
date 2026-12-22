@@ -106,7 +106,7 @@ impl GuardrailStore {
                     .map(|re| re.is_match(text))
                     .unwrap_or(false)
             } else {
-                text.contains(&rule.pattern)
+                text.to_lowercase().contains(&rule.pattern.to_lowercase())
             };
             if matched {
                 return Some(GuardrailHit {

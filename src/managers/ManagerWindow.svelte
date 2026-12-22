@@ -42,6 +42,9 @@
   let secrets: string[] = $state([]);
   let secretName = $state("");
   let secretValue = $state("");
+  let renameOpen = $state(false);
+  let renameFrom = $state("");
+  let renameTo = $state("");
   let agents: any[] = $state([]);
   let agentSearch = $state("");
   let conversations: any[] = $state([]);
@@ -55,7 +58,9 @@
   let skillAllowScripts = $state(false);
   let skillUserDir = $state("");
   let guardrails: any[] = $state([]);
+  let guardrailEnabled = $state(true);
   let mcpServers: any[] = $state([]);
+  let mcpTools: any[] = $state([]);
   let mcpStatuses: Record<string, string> = $state({});
   let mcpEnabled = $state(false);
   let rag: any = $state(null);
@@ -113,10 +118,13 @@
       skillUserDir = s.userDir;
       conversations = await commands.convList();
       chatModels = (await commands.modelList()).filter((m: any) => m.kind === "chat");
-    } else if (tab === "guardrails") guardrails = await commands.guardrailList();
-    else if (tab === "mcp") {
+    } else if (tab === "guardrails") {
+      guardrails = await commands.guardrailList();
+      guardrailEnabled = await commands.guardrailEnabled();
+    } else if (tab === "mcp") {
       const s = await commands.mcpList();
       mcpServers = s.servers;
+      mcpTools = s.tools;
       mcpStatuses = s.statuses;
       mcpEnabled = s.enabled;
     } else if (tab === "rag") rag = await commands.ragState();
@@ -164,15 +172,30 @@
   async function setSkillEnabled(v: boolean) { skillEnabled = v; await commands.skillSetEnabled(v); }
   async function setSkillOn(id: string, v: boolean) { await commands.skillSetOn(id, v); await loadCurrent(); }
   async function setAllowScripts(v: boolean) { skillAllowScripts = v; await commands.skillSetAllowScripts(v); }
-  function editSkill(s: any) { ed = { ...s }; sheet = "skill"; }
-  function newSkill() { ed = { id: `skill-${Date.now()}`, name: "", description: "", instructions: "", source: "user", resources: [] }; sheet = "skill"; }
-  async function saveSkill() { await commands.skillWrite(ed.id, ed.name, ed.description, ed.instructions); sheet = ""; await loadCurrent(); }
+  function editSkill(s: any) { ed = { ...s, toolsText: (s.declaredTools ?? []).join(", ") }; sheet = "skill"; }
+  function newSkill() { ed = { id: `skill-${Date.now()}`, name: "", description: "", instructions: "", source: "user", resources: [], declaredTools: null, toolsText: "" }; sheet = "skill"; }
+  async function saveSkill() {
+    const tools = ed.toolsText?.trim()
+      ? String(ed.toolsText).split(",").map((x: string) => x.trim()).filter(Boolean)
+      : null;
+    await commands.skillWrite(ed.id, ed.name, ed.description, ed.instructions, tools);
+    sheet = "";
+    await loadCurrent();
+  }
+  async function exportSkill(id: string) {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const target = await save({ title: t("导出技能"), defaultPath: `${id}` });
+    if (typeof target === "string") {
+      await commands.skillExport(id, target);
+      showNotice(t("已导出技能"));
+    }
+  }
   function delSkill(id: string) {
     pendingConfirm = { title: t("删除技能？"), message: t("此操作无法撤销。"), confirmText: t("删除"), run: async () => { await commands.skillDelete(id); await loadCurrent(); } };
   }
   async function duplicateSkill() {
     const newId = `skill-${Date.now()}`;
-    await commands.skillWrite(newId, `${ed.name}（副本）`, ed.description, ed.instructions);
+    await commands.skillWrite(newId, `${ed.name}（副本）`, ed.description, ed.instructions, null);
     sheet = "";
     await loadCurrent();
   }
@@ -191,6 +214,23 @@
         await loadCurrent();
       }
     });
+  }
+  let importUrlOpen = $state(false);
+  let importUrl = $state("");
+  let importBusy = $state(false);
+  async function doImportUrl() {
+    if (!importUrl.trim()) return;
+    importBusy = true;
+    try {
+      await commands.skillImportUrl(importUrl.trim());
+      importUrlOpen = false;
+      importUrl = "";
+      await loadCurrent();
+      showNotice(t("已导入技能"));
+    } catch (e) {
+      showNotice(String(e));
+    }
+    importBusy = false;
   }
   let skGenOpen = $state(false);
   let skGenConv = $state("");
@@ -338,6 +378,14 @@
   async function toggleCustom(c: any) { await commands.customtoolUpsert({ ...c, enabled: !c.enabled }); await loadCurrent(); }
   async function testCustom() { try { ed.testResult = await commands.customtoolTest(ed); } catch (e) { ed.testResult = String(e); } ed = ed; }
   async function addSecret() { if (!secretName.trim()) return; await commands.customtoolSecretSet(secretName.trim(), secretValue); secretName = ""; secretValue = ""; await loadCurrent(); }
+  function startRenameSecret(nm: string) { renameFrom = nm; renameTo = nm; renameOpen = true; }
+  async function confirmRenameSecret() {
+    if (renameTo.trim() && renameTo.trim() !== renameFrom) {
+      await commands.customtoolSecretRename(renameFrom, renameTo.trim());
+      await loadCurrent();
+    }
+    renameOpen = false;
+  }
   function delSecret(name: string) {
     pendingConfirm = { title: t("删除命名密钥？"), message: t("此操作无法撤销。"), confirmText: t("删除"), run: async () => { await commands.customtoolSecretDelete(name); await loadCurrent(); } };
   }
@@ -431,6 +479,7 @@
         <Button onclick={openSkillGenerate} disabled={conversations.length === 0 || chatModels.length === 0}><Icon name="sparkles" size={14} /> {t("从会话生成")}</Button>
         <Button onclick={importSkill}><Icon name="arrow.up" size={14} /> {t("导入")}</Button>
         <Button onclick={importSkillFolder}>{t("从文件夹导入")}</Button>
+        <Button onclick={() => (importUrlOpen = true)}>{t("从链接导入")}</Button>
       </div>
       <div class={cardCls}>
         <div class={cardRowCls}><span>{t("启用智能体技能")}</span><Toggle checked={skillEnabled} onchange={setSkillEnabled} /></div>
@@ -444,6 +493,7 @@
             <span class="flex-1">{s.name}</span>
             <span class="max-w-[40%] truncate text-[11px] text-muted-foreground">{s.description}</span>
             <IconButton name="pencil" size={13} title={t("编辑")} onclick={() => editSkill(s)} />
+            <IconButton name="arrow.up" size={13} title={t("导出")} onclick={() => exportSkill(s.id)} />
             {#if s.source === "user"}<IconButton name="trash" size={13} title={t("删除")} danger onclick={() => delSkill(s.id)} />{/if}
           </div>
         {/each}
@@ -496,6 +546,7 @@
         <Button variant="primary" onclick={newGuardrail}><Icon name="plus" size={14} /> {t("添加规则")}</Button>
       </div>
       <div class={cardCls}>
+        <div class={cardRowCls}><span>{t("启用护栏")}</span><Toggle checked={guardrailEnabled} onchange={async (v) => { guardrailEnabled = v; await commands.guardrailSetEnabled(v); }} /></div>
         {#each guardrails as g (g.id)}
           <div class={itemCls}>
             <Toggle checked={g.enabled} onchange={async (v) => { await commands.guardrailUpsert({ ...g, enabled: v }); await loadCurrent(); }} />
@@ -524,6 +575,13 @@
             <IconButton name="pencil" size={13} title={t("编辑")} onclick={() => editMcp(s)} />
             <IconButton name="trash" size={13} title={t("删除")} danger onclick={() => delMcp(s.id)} />
           </div>
+          {#each mcpTools.filter((x) => x.serverName === s.name) as t2 (t2.exposedName)}
+            <div class="flex items-center gap-2 border-b border-border bg-muted/40 py-1.5 pl-7 pr-3.5 text-[12px] last:border-b-0">
+              <Icon name="wrench.and.screwdriver" size={12} />
+              <span class="font-medium">{t2.toolName}</span>
+              <span class="min-w-0 flex-1 truncate text-muted-foreground" title={t2.description}>{t2.description}</span>
+            </div>
+          {/each}
         {/each}
         {#if mcpServers.length === 0}<div class="px-3.5 py-2 text-[11px] text-muted-foreground">{t("暂无MCP服务器")}</div>{/if}
       </div>
@@ -553,9 +611,19 @@
           <Button onclick={addSecret}>{t("保存")}</Button>
         </div>
         {#each secrets as nm (nm)}
-          <div class={itemCls}><span class="flex-1">{nm}</span><IconButton name="trash" size={13} title={t("删除")} danger onclick={() => delSecret(nm)} /></div>
+          <div class={itemCls}><span class="flex-1">{nm}</span>
+            <IconButton name="pencil" size={13} title={t("重命名")} onclick={() => startRenameSecret(nm)} />
+            <IconButton name="trash" size={13} title={t("删除")} danger onclick={() => delSecret(nm)} />
+          </div>
         {/each}
       </div>
+      <Sheet open={renameOpen} title={t("重命名密钥")} width={400} onClose={() => (renameOpen = false)}>
+        <Field bind:value={renameTo} placeholder={t("名称")} />
+        <div slot="footer" class="flex items-center gap-2">
+          <Button onclick={() => (renameOpen = false)}>{t("取消")}</Button>
+          <Button variant="primary" onclick={confirmRenameSecret}>{t("保存")}</Button>
+        </div>
+      </Sheet>
     {:else if tab === "rag"}
       <div class={headCls}>
         <h2 class="text-[15px] font-semibold">{t("本地知识库")}</h2>
@@ -665,10 +733,21 @@
 {/if}
 
 <!-- 技能编辑 -->
-<Sheet open={sheet === "skill"} title={ed.source === "builtin" ? t("内置只读") : t("技能")} width={560} onClose={() => (sheet = "")}>
-  <Field label={t("名称")} bind:value={ed.name} />
+<Sheet open={importUrlOpen} title={t("从链接导入技能")} width={520} onClose={() => (importUrlOpen = false)}>
+  <Field label={t("SKILL.md 直链或 Git 仓库地址")} bind:value={importUrl} placeholder="https://…/SKILL.md 或 https://github.com/owner/repo" />
+  <div class="text-[11px] text-muted-foreground">{t("支持 raw SKILL.md 直链，或公开 Git 仓库（浅克隆后取其 SKILL.md）")}</div>
+  <div slot="footer" class="flex items-center gap-2">
+    <Button onclick={() => (importUrlOpen = false)}>{t("取消")}</Button>
+    <Button variant="primary" disabled={importBusy || !importUrl.trim()} onclick={doImportUrl}>{importBusy ? t("导入中…") : t("导入")}</Button>
+  </div>
+</Sheet>
+
+<Sheet open={sheet === "skill"} title={ed.source === "builtin" ? t("内置只读") : t("技能")} width={560} onClose={() => (sheet = "")}>  <Field label={t("名称")} bind:value={ed.name} />
   <Field label={t("描述")} bind:value={ed.description} />
   <label class="flex flex-col gap-1 text-xs text-muted-foreground"><span>{t("指令")}</span><textarea class="resize-y rounded-md border border-input bg-background p-2 text-[13px] text-foreground outline-none" bind:value={ed.instructions} rows="10"></textarea></label>
+  {#if ed.source !== "builtin"}
+    <Field label={t("限定工具（逗号分隔，可留空）")} bind:value={ed.toolsText} placeholder="read_file, list_dir" />
+  {/if}
   {#if ed.source === "user"}
     <div class="flex flex-col gap-1.5">
       <div class="flex items-center justify-between">

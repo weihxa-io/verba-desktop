@@ -52,6 +52,120 @@ pub fn skill_set_allow_scripts(state: State<'_, AppState>, value: bool) -> CmdRe
     Ok(())
 }
 
+fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if c.is_whitespace() || c == '-' || c == '_' {
+            if !out.ends_with('-') && !out.is_empty() {
+                out.push('-');
+            }
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        format!("skill-{}", &uuid::Uuid::new_v4().to_string()[..8])
+    } else {
+        out
+    }
+}
+
+fn write_skill_dir(base: &std::path::Path, src_dir: &std::path::Path, id: &str) -> std::io::Result<()> {
+    let dst = base.join(id);
+    let _ = std::fs::remove_dir_all(&dst);
+    std::fs::create_dir_all(&dst)?;
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        if p.is_file() {
+            std::fs::copy(&p, dst.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// 从链接导入技能：raw SKILL.md 直链，或 Git 仓库（浅克隆后取其中的 SKILL.md 及其目录）。
+#[tauri::command]
+pub async fn skill_import_url(state: State<'_, AppState>, url: String) -> CmdResult<String> {
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return Err(AppError::msg("链接为空").into());
+    }
+    let user_dir = state.skills.lock().unwrap().user_dir.clone();
+    let _ = std::fs::create_dir_all(&user_dir);
+
+    let is_raw_md = url.ends_with(".md") || url.to_lowercase().contains("/raw/");
+    if is_raw_md {
+        let client = crate::platform::proxy::client_builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .map_err(|e| AppError::msg(e.to_string()))?;
+        let text = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| AppError::msg(e.to_string()))?
+            .text()
+            .await
+            .map_err(|e| AppError::msg(e.to_string()))?;
+        let (name, _desc, _body) = crate::skills::parse_parts(&text);
+        let id = slugify(&name.unwrap_or_else(|| "skill".into()));
+        let dir = user_dir.join(&id);
+        std::fs::create_dir_all(&dir).map_err(|e| AppError::msg(e.to_string()))?;
+        std::fs::write(dir.join("SKILL.md"), text).map_err(|e| AppError::msg(e.to_string()))?;
+        *state.skills.lock().unwrap() = crate::skills::SkillStore::new(&state.data_dir);
+        return Ok(id);
+    }
+
+    // Git 仓库：浅克隆
+    let tmp = std::env::temp_dir().join(format!("verba-skill-{}", uuid::Uuid::new_v4()));
+    let status = tokio::process::Command::new("git")
+        .args(["clone", "--depth", "1", &url])
+        .arg(&tmp)
+        .status()
+        .await
+        .map_err(|e| AppError::msg(format!("无法运行 git：{e}")))?;
+    if !status.success() {
+        return Err(AppError::msg("git clone 失败（请确认是公开的 Git 仓库地址）").into());
+    }
+    // 找到 SKILL.md（优先根目录，其次任意子目录）
+    let mut found: Option<std::path::PathBuf> = None;
+    if tmp.join("SKILL.md").exists() {
+        found = Some(tmp.clone());
+    } else {
+        fn walk(dir: &std::path::Path, out: &mut Option<std::path::PathBuf>) {
+            if out.is_some() {
+                return;
+            }
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        if p.join("SKILL.md").exists() {
+                            *out = Some(p);
+                            return;
+                        }
+                        walk(&p, out);
+                    }
+                }
+            }
+        }
+        walk(&tmp, &mut found);
+    }
+    let Some(src_dir) = found else {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(AppError::msg("仓库中未找到 SKILL.md").into());
+    };
+    let text = std::fs::read_to_string(src_dir.join("SKILL.md")).unwrap_or_default();
+    let (name, _d, _b) = crate::skills::parse_parts(&text);
+    let id = slugify(&name.unwrap_or_else(|| "skill".into()));
+    write_skill_dir(&user_dir, &src_dir, &id).map_err(|e| AppError::msg(e.to_string()))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    *state.skills.lock().unwrap() = crate::skills::SkillStore::new(&state.data_dir);
+    Ok(id)
+}
+
 #[tauri::command]
 pub fn skill_write(
     state: State<'_, AppState>,
@@ -59,11 +173,17 @@ pub fn skill_write(
     name: String,
     description: String,
     instructions: String,
+    tools: Option<Vec<String>>,
 ) -> CmdResult<()> {
     let user_dir = state.skills.lock().unwrap().user_dir.clone();
     let dir = user_dir.join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let content = format!("---\nname: {name}\ndescription: {description}\n---\n\n{instructions}");
+    let tools_line = match tools {
+        Some(list) if !list.is_empty() => format!("\ntools: [{}]", list.join(", ")),
+        _ => String::new(),
+    };
+    let content =
+        format!("---\nname: {name}\ndescription: {description}{tools_line}\n---\n\n{instructions}");
     std::fs::write(dir.join("SKILL.md"), content).map_err(|e| e.to_string())?;
     *state.skills.lock().unwrap() = crate::skills::SkillStore::new(&state.data_dir);
     Ok(())
@@ -77,6 +197,34 @@ pub fn skill_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     }
     *state.skills.lock().unwrap() = crate::skills::SkillStore::new(&state.data_dir);
+    Ok(())
+}
+
+fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn skill_export(state: State<'_, AppState>, id: String, target: String) -> CmdResult<()> {
+    let dir = {
+        let store = state.skills.lock().unwrap();
+        match store.skills.iter().find(|s| s.id == id) {
+            Some(s) => PathBuf::from(&s.directory),
+            None => return Err(AppError::msg(format!("未找到技能：{id}")).into()),
+        }
+    };
+    copy_dir(&dir, &PathBuf::from(&target)).map_err(|e| AppError::msg(e.to_string()))?;
     Ok(())
 }
 

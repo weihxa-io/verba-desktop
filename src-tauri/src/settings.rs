@@ -37,6 +37,20 @@ pub struct AppSettings {
     pub rag_min_score: f64,
     pub theme_accent: String,
     pub theme_mode: String,
+    /// 默认图片模型 id（空=未配置）
+    pub image_model_id: Option<String>,
+    /// 图片生成 / 并行迭代的并发上限（1–8，默认 3）
+    pub tools_parallel_limit: i64,
+    /// 运行视图是否跟随当前节点居中
+    pub workflow_follow_running: bool,
+    /// 计划/工作模式切换快捷键
+    pub workspace_mode_shortcut_key: String,
+    pub workspace_mode_shortcut_mods: Vec<String>,
+    pub workspace_mode_shortcut_disabled: bool,
+    /// 护栏总开关
+    pub guardrails_enabled: bool,
+    /// LLM 请求空闲超时（秒）
+    pub llm_idle_timeout_secs: u64,
 }
 
 impl Default for AppSettings {
@@ -66,6 +80,14 @@ impl Default for AppSettings {
             rag_min_score: 0.5,
             theme_accent: "indigo".to_string(),
             theme_mode: "system".to_string(),
+            image_model_id: None,
+            tools_parallel_limit: 3,
+            workflow_follow_running: true,
+            workspace_mode_shortcut_key: "p".to_string(),
+            workspace_mode_shortcut_mods: vec!["cmd".to_string(), "shift".to_string()],
+            workspace_mode_shortcut_disabled: false,
+            guardrails_enabled: true,
+            llm_idle_timeout_secs: 180,
         }
     }
 }
@@ -99,6 +121,11 @@ impl AppSettings {
 
     pub fn max_loops(&self) -> i64 {
         self.tools_max_loops.clamp(1, 50)
+    }
+
+    /// 图片生成 / 并行迭代的并发上限。
+    pub fn parallel_limit(&self) -> i64 {
+        self.tools_parallel_limit.clamp(1, 8)
     }
 
     /// 按语言模式解析是否使用英文（system 时取系统语言）。

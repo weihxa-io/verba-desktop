@@ -237,6 +237,8 @@ async fn custom(template: &str, query: &str, count: u32) -> AppResult<Vec<Search
 }
 
 async fn duckduckgo(query: &str, count: u32) -> AppResult<Vec<SearchResult>> {
+    // 轻微限速，避免触发 DDG 频率限制
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let url = format!("https://lite.duckduckgo.com/lite/?q={}", urlencode(query));
     let resp = client()
         .get(&url)

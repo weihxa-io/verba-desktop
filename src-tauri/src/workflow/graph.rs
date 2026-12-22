@@ -325,5 +325,113 @@ pub fn builtin_graphs() -> Vec<WorkflowGraph> {
     ];
     list.push(g);
 
+    // 会议纪要 → 行动项
+    let mut g = WorkflowGraph { id: "B0A1C000-0000-4000-8000-000000000002".into(), name: "会议纪要 → 行动项".into(), description: "转录文本 → 要点 → 行动项 →（确认）→ 保存文件".into(), is_builtin: true, ..Default::default() };
+    g.inputs = vec![binput("minutes", "会议转录文本", "longText", "")];
+    g.nodes = vec![
+        bnode("start", WorkflowNodeType::Start, "开始", 80.0, 40.0, "", ""),
+        bnode("extract", WorkflowNodeType::Llm, "提取要点", 80.0, 170.0, "points", "从下面的会议记录中提取要点（结构化、简洁）：\n\n{{input.minutes}}"),
+        bnode("actions", WorkflowNodeType::Llm, "整理行动项", 80.0, 300.0, "todos", "根据以下要点整理「行动项」清单（负责人 / 事项 / 截止）：\n\n{{points}}"),
+        GraphNode { id: "confirm".into(), node_type: WorkflowNodeType::Approval, title: "确认写入".into(), position: GraphPoint { x: 80.0, y: 430.0 }, config: StepConfig { message: "将把行动项保存为文件 actions.md，确认继续？".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "save".into(), node_type: WorkflowNodeType::Tool, title: "保存文件".into(), position: GraphPoint { x: 80.0, y: 560.0 }, config: StepConfig { tool_name: "save_file".into(), tool_arguments: "{\"content\": \"{{todos}}\", \"filename\": \"actions.md\"}".into(), ..Default::default() }, ..Default::default() },
+        bnode("end", WorkflowNodeType::End, "结束", 80.0, 690.0, "", ""),
+    ];
+    g.edges = vec![
+        bedge("e1", "start", "extract"), bedge("e2", "extract", "actions"),
+        bedge("e3", "actions", "confirm"), bedge("e4", "confirm", "save"), bedge("e5", "save", "end"),
+    ];
+    list.push(g);
+
+    // 资料型报告（知识库 ∥ 联网检索 → 聚合 → 撰写 → 保存）
+    let mut g = WorkflowGraph { id: "B0A1C000-0000-4000-8000-000000000003".into(), name: "资料型报告".into(), description: "知识库 + 联网检索（并行）→ 汇总 → 撰写报告 → 保存文件".into(), is_builtin: true, ..Default::default() };
+    g.inputs = vec![binput("topic", "主题", "longText", "")];
+    g.nodes = vec![
+        bnode("start", WorkflowNodeType::Start, "开始", 80.0, 40.0, "", ""),
+        GraphNode { id: "kb".into(), node_type: WorkflowNodeType::Knowledge, title: "检索知识库".into(), position: GraphPoint { x: -90.0, y: 170.0 }, output_var: "kb".into(), config: StepConfig { prompt: "{{input.topic}}".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "web".into(), node_type: WorkflowNodeType::Tool, title: "联网检索".into(), position: GraphPoint { x: 250.0, y: 170.0 }, output_var: "web".into(), config: StepConfig { tool_name: "web_search".into(), tool_arguments: "{\"query\": \"{{input.topic}}\"}".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "agg".into(), node_type: WorkflowNodeType::Aggregator, title: "汇总资料".into(), position: GraphPoint { x: 80.0, y: 310.0 }, output_var: "refs".into(), ..Default::default() },
+        bnode("write", WorkflowNodeType::Llm, "撰写报告", 80.0, 450.0, "report", "基于以下参考资料，撰写一份结构清晰的《{{input.topic}}》资料报告：\n\n{{refs}}"),
+        GraphNode { id: "save".into(), node_type: WorkflowNodeType::Tool, title: "保存文件".into(), position: GraphPoint { x: 80.0, y: 590.0 }, config: StepConfig { tool_name: "save_file".into(), tool_arguments: "{\"content\": \"{{report}}\", \"filename\": \"{{input.topic}}-报告.md\"}".into(), ..Default::default() }, ..Default::default() },
+        bnode("end", WorkflowNodeType::End, "结束", 80.0, 730.0, "", ""),
+    ];
+    g.edges = vec![
+        bedge("e1", "start", "kb"), bedge("e2", "start", "web"),
+        bedge("e3", "kb", "agg"), bedge("e4", "web", "agg"),
+        bedge("e5", "agg", "write"), bedge("e6", "write", "save"), bedge("e7", "save", "end"),
+    ];
+    list.push(g);
+
+    // 综合示例 · 竞品调研报告（演示全部节点类型）
+    let mut g = WorkflowGraph { id: "B0A1C000-0000-4000-8000-000000000099".into(), name: "综合示例 · 竞品调研报告".into(), description: "联网+知识库并行检索 → 汇总 → 智能体逐项调研 → 条件分支 → 人工确认 → 起草 → 拼装 → 保存文件".into(), is_builtin: true, ..Default::default() };
+    g.inputs = vec![
+        binput("topic", "主题", "longText", ""),
+        WorkflowInput { key: "items".into(), label: "关注点（每行一个）".into(), kind: "longText".into(), required: false, default_value: "".into(), ..Default::default() },
+    ];
+    g.nodes = vec![
+        bnode("start", WorkflowNodeType::Start, "开始", 80.0, 40.0, "", ""),
+        GraphNode { id: "kb".into(), node_type: WorkflowNodeType::Knowledge, title: "检索知识库".into(), position: GraphPoint { x: -80.0, y: 170.0 }, output_var: "kb".into(), config: StepConfig { prompt: "{{input.topic}}".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "web".into(), node_type: WorkflowNodeType::Tool, title: "联网检索".into(), position: GraphPoint { x: 240.0, y: 170.0 }, output_var: "web".into(), config: StepConfig { tool_name: "web_search".into(), tool_arguments: "{\"query\": \"{{input.topic}}\"}".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "agg".into(), node_type: WorkflowNodeType::Aggregator, title: "汇总资料".into(), position: GraphPoint { x: 80.0, y: 310.0 }, output_var: "refs".into(), ..Default::default() },
+        GraphNode { id: "agent".into(), node_type: WorkflowNodeType::Agent, title: "逐项调研".into(), position: GraphPoint { x: 80.0, y: 440.0 }, output_var: "findings".into(), iterates: true, config: StepConfig { prompt: "针对「{{item}}」，结合参考要点给出该关注点的调研结论（要点式）：\n\n{{refs}}".into(), items_expression: "{{input.items}}".into(), item_var: "item".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "branch".into(), node_type: WorkflowNodeType::IfElse, title: "是否有参考资料".into(), position: GraphPoint { x: 80.0, y: 580.0 }, config: StepConfig { condition: "{{refs}}".into(), ..Default::default() }, ..Default::default() },
+        bnode("draftTrue", WorkflowNodeType::Llm, "撰写报告", -80.0, 720.0, "report", "基于以下调研要点，撰写一份结构清晰的《{{input.topic}} 竞品调研报告》：\n\n{{findings}}"),
+        GraphNode { id: "appr".into(), node_type: WorkflowNodeType::Approval, title: "人工确认".into(), position: GraphPoint { x: 260.0, y: 720.0 }, config: StepConfig { message: "未检索到参考资料，将基于已有信息直接撰写，确认继续？".into(), ..Default::default() }, ..Default::default() },
+        bnode("draftFalse", WorkflowNodeType::Llm, "保守撰写", 260.0, 860.0, "report", "在参考资料较少的情况下，基于以下要点撰写一份《{{input.topic}} 竞品调研报告》（对不确定处标注）：\n\n{{findings}}"),
+        GraphNode { id: "transform".into(), node_type: WorkflowNodeType::Transform, title: "拼装成稿".into(), position: GraphPoint { x: 80.0, y: 1000.0 }, output_var: "final".into(), config: StepConfig { template: "# {{input.topic}} 竞品调研报告\n\n{{report}}".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "save".into(), node_type: WorkflowNodeType::Tool, title: "保存文件".into(), position: GraphPoint { x: 80.0, y: 1140.0 }, config: StepConfig { tool_name: "save_file".into(), tool_arguments: "{\"content\": \"{{final}}\", \"filename\": \"{{input.topic}}-竞品调研.md\"}".into(), ..Default::default() }, ..Default::default() },
+        bnode("end", WorkflowNodeType::End, "结束", 80.0, 1280.0, "", ""),
+    ];
+    g.edges = vec![
+        bedge("e-start-kb", "start", "kb"), bedge("e-start-web", "start", "web"),
+        bedge("e-kb-agg", "kb", "agg"), bedge("e-web-agg", "web", "agg"),
+        bedge("e-agg-agent", "agg", "agent"), bedge("e-agent-branch", "agent", "branch"),
+        GraphEdge { id: "e-branch-true".into(), source: "branch".into(), target: "draftTrue".into(), source_handle: Some("true".into()), branch: Some("true".into()), ..Default::default() },
+        GraphEdge { id: "e-branch-false".into(), source: "branch".into(), target: "appr".into(), source_handle: Some("false".into()), branch: Some("false".into()), ..Default::default() },
+        bedge("e-appr-draftFalse", "appr", "draftFalse"),
+        bedge("e-draftTrue-transform", "draftTrue", "transform"),
+        bedge("e-draftFalse-transform", "draftFalse", "transform"),
+        bedge("e-transform-save", "transform", "save"), bedge("e-save-end", "save", "end"),
+    ];
+    list.push(g);
+
+    // 绘本 / 批量配图
+    let mut g = WorkflowGraph { id: "B0A1C000-0000-4000-8000-000000000097".into(), name: "绘本 / 批量配图".into(), description: "故事 → 分页文字 → 每页画面提示词 → 逐页生成插图 → 写 HTML（图 + 文字）→ 保存文件（需在设置中配置默认图片模型）".into(), is_builtin: true, ..Default::default() };
+    g.inputs = vec![binput("story", "故事 / 主题", "longText", "")];
+    g.nodes = vec![
+        bnode("start", WorkflowNodeType::Start, "开始", 80.0, 40.0, "", ""),
+        bnode("pages", WorkflowNodeType::Llm, "拆分每页文字", 80.0, 170.0, "story_pages", "请把下面的故事改写成一本儿童绘本，为**每一页**写一段简短文字（每页 1-2 句、口语化、适合小朋友）。\n页与页之间用单独一行 `===` 分隔。不要输出标题、编号或其它内容。\n\n故事：\n{{input.story}}"),
+        bnode("scenes", WorkflowNodeType::Llm, "每页画面提示词", 80.0, 300.0, "scenes", "下面是一本绘本**每一页的文字**（用 `===` 分隔）。请为每一页输出一条「画面提示词」：中文、具体，包含主体/风格/构图/色彩/氛围；**顺序与页数完全一致，每行一条，不要编号、不要其它内容**。\n\n每页文字：\n{{story_pages}}"),
+        GraphNode { id: "gen".into(), node_type: WorkflowNodeType::Tool, title: "逐页生成插图".into(), position: GraphPoint { x: 80.0, y: 430.0 }, output_var: "images".into(), iterates: true, config: StepConfig { tool_name: "generate_image".into(), tool_arguments: "{\"prompt\": \"{{item}}\"}".into(), items_expression: "{{scenes}}".into(), item_var: "item".into(), ..Default::default() }, ..Default::default() },
+        bnode("compose", WorkflowNodeType::Llm, "编写绘本 HTML", 80.0, 560.0, "html", "请用「每页文字 + 对应插图」编写一份**精装儿童绘本**的自包含 HTML：含**封面页**，之后**每页为一张大图配该页文字**（图文并茂、统一配色与字体、留白得当）。**版面用 A4 横版**：在 <style> 里写 `@page { size: A4 landscape; margin: 0; }`，且每页容器 `width:297mm; height:210mm`。\n图片用 `<img src=\"{{img:文件名}}\">` 引用（文件名见下方插图清单）。**图片必须完整显示、不得裁切**：不要使用 `object-fit:cover`，请用 `object-fit:contain`，或让图片容器的宽高比与图片一致；宁可留白也不要切图。只输出完整 HTML，不要解释或代码围栏。\n\n【每页文字】\n{{story_pages}}\n\n【插图（含文件名清单）】\n{{images}}"),
+        GraphNode { id: "save".into(), node_type: WorkflowNodeType::Tool, title: "保存文件".into(), position: GraphPoint { x: 80.0, y: 690.0 }, config: StepConfig { tool_name: "compose_document".into(), tool_arguments: "{\"html\": \"{{html}}\", \"filename\": \"绘本.html\"}".into(), ..Default::default() }, ..Default::default() },
+        bnode("end", WorkflowNodeType::End, "结束", 80.0, 820.0, "", ""),
+    ];
+    g.edges = vec![
+        bedge("e1", "start", "pages"), bedge("e2", "pages", "scenes"), bedge("e3", "scenes", "gen"),
+        bedge("e4", "gen", "compose"), bedge("e5", "compose", "save"), bedge("e6", "save", "end"),
+    ];
+    list.push(g);
+
+    // 逐项整理（迭代子图示例）
+    let mut g = WorkflowGraph { id: "B0A1C000-0000-4000-8000-000000000098".into(), name: "逐项整理（迭代子图示例）".into(), description: "对「清单」的每一项，跑子流程「模型→转换」两步，再把结果汇总（演示迭代子图/多步 body）".into(), is_builtin: true, ..Default::default() };
+    g.inputs = vec![binput("items", "待整理清单（每行一项）", "longText", "")];
+    g.nodes = vec![
+        bnode("start", WorkflowNodeType::Start, "开始", 80.0, 40.0, "", ""),
+        GraphNode { id: "iter".into(), node_type: WorkflowNodeType::Llm, title: "逐项整理".into(), position: GraphPoint { x: 80.0, y: 170.0 }, output_var: "result".into(), iterates: true, config: StepConfig { prompt: "整理这一项：{{item}}".into(), items_expression: "{{input.items}}".into(), item_var: "item".into(), ..Default::default() }, ..Default::default() },
+        GraphNode { id: "summary".into(), node_type: WorkflowNodeType::Transform, title: "汇总".into(), position: GraphPoint { x: 80.0, y: 300.0 }, output_var: "final".into(), config: StepConfig { template: "整理结果：\n\n{{result}}".into(), ..Default::default() }, ..Default::default() },
+        bnode("end", WorkflowNodeType::End, "结束", 80.0, 430.0, "", ""),
+    ];
+    g.edges = vec![bedge("e-start-iter", "start", "iter"), bedge("e-iter-summary", "iter", "summary"), bedge("e-summary-end", "summary", "end")];
+    {
+        let mut sub = SubGraph::default();
+        sub.nodes = vec![
+            GraphNode { id: "b-model".into(), node_type: WorkflowNodeType::Llm, title: "整理并润色".into(), position: GraphPoint { x: 60.0, y: 40.0 }, output_var: "one".into(), config: StepConfig { prompt: "把下面这一项整理并润色成更简洁通顺的一句话：\n\n{{item}}".into(), ..Default::default() }, ..Default::default() },
+            GraphNode { id: "b-trans".into(), node_type: WorkflowNodeType::Transform, title: "要点化".into(), position: GraphPoint { x: 60.0, y: 180.0 }, output_var: "bullet".into(), config: StepConfig { template: "• {{one}}".into(), ..Default::default() }, ..Default::default() },
+        ];
+        sub.edges = vec![bedge("e-b-model-trans", "b-model", "b-trans")];
+        g.subgraphs.insert("iter".to_string(), sub);
+    }
+    list.push(g);
+
     list
 }

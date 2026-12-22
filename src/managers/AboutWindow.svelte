@@ -63,11 +63,11 @@
   <p class="max-w-[280px] text-[12px] leading-relaxed text-muted-foreground">{t("跨平台桌面大模型对话客户端。调用任意 OpenAI 兼容接口。")}</p>
   <div class="my-2 flex gap-2">
     <Button onclick={() => checkUpdate(true)} disabled={checking}>{checking ? t("检查中") : t("检查更新")}</Button>
-    <Button variant="borderless" onclick={() => openUrl("https://github.com")}>{t("项目主页")}</Button>
+    <Button variant="borderless" onclick={() => openUrl("https://weihxa-io.github.io/Verba")}>{t("项目主页")}</Button>
   </div>
   <div class="flex flex-wrap justify-center gap-x-4 gap-y-1 text-[12px]">
-    <button class="text-primary hover:underline" onclick={() => openUrl("https://github.com")}>{t("内置搜索 starry")}</button>
-    <button class="text-primary hover:underline" onclick={() => openUrl("https://github.com")}>{t("问题反馈")}</button>
+    <button class="text-primary hover:underline" onclick={() => openUrl("https://weihxa-io.github.io/starry/")}>{t("内置搜索 starry")}</button>
+    <button class="text-primary hover:underline" onclick={() => openUrl("https://github.com/weihxa-io/Verba/issues")}>{t("问题反馈")}</button>
   </div>
   {#if updateMsg}
     <div class="flex items-center gap-2 text-[12px] text-muted-foreground">
@@ -75,5 +75,5 @@
       {#if available}<button class="text-primary hover:underline" onclick={skipVersion}>{t("跳过此版本")}</button>{/if}
     </div>
   {/if}
-  <div class="text-[12px] text-muted-foreground">© Verba · MIT</div>
+  <div class="text-[12px] text-muted-foreground">© 2026 weihxa-io · MIT License</div>
 </div>

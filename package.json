@@ -1,6 +1,6 @@
 {
   "name": "verba-desktop",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "知言 / Verba — 跨端桌面版 (Tauri v2)",
@@ -39,6 +39,8 @@
     "bits-ui": "^2.24.1",
     "clsx": "^2.1.1",
     "dompurify": "^3.1.0",
+    "html-to-image": "^1.11.13",
+    "jspdf": "^4.2.1",
     "lucide-svelte": "^1.0.1",
     "markdown-it": "^14.1.0",
     "tailwind-merge": "^3.7.3",

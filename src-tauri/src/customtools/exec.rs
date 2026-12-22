@@ -35,6 +35,19 @@ fn replace_secrets(text: &str, secret: &(dyn Fn(&str) -> Option<String> + Send +
     result
 }
 
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        let c = *b as char;
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
+            out.push(c);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn substitute(
     template: &str,
@@ -43,27 +56,60 @@ fn substitute(
     workspace: Option<&PathBuf>,
     home: &str,
     secret: &(dyn Fn(&str) -> Option<String> + Send + Sync),
+    encode: bool,
     missing: &mut HashSet<String>,
 ) -> String {
+    let enc = |s: String| if encode { url_encode(&s) } else { s };
     let mut result = replace_secrets(template, secret, missing);
-    result = result.replace("{{workspace}}", &workspace.map(|p| p.display().to_string()).unwrap_or_default());
-    result = result.replace("{{cwd}}", &cwd.map(|p| p.display().to_string()).unwrap_or_default());
-    result = result.replace("{{home}}", home);
+    result = result.replace("{{workspace}}", &enc(workspace.map(|p| p.display().to_string()).unwrap_or_default()));
+    result = result.replace("{{cwd}}", &enc(cwd.map(|p| p.display().to_string()).unwrap_or_default()));
+    result = result.replace("{{home}}", &enc(home.to_string()));
     for (key, value) in args {
         let s = match value {
             Value::String(s) => s.clone(),
             other => other.to_string(),
         };
-        result = result.replace(&format!("{{{key}}}"), &s);
+        result = result.replace(&format!("{{{key}}}"), &enc(s));
+    }
+    // 仍残留的 {name} 占位符 → 缺少参数
+    let re = regex::Regex::new(r"\{([a-zA-Z_][a-zA-Z0-9_.-]*)\}").unwrap();
+    for cap in re.captures_iter(&result.clone()) {
+        missing.insert(format!("参数:{}", &cap[1]));
     }
     result
 }
 
 fn missing_secret_message(missing: &HashSet<String>) -> String {
-    let mut names: Vec<&String> = missing.iter().collect();
-    names.sort();
-    let joined = names.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
-    format!("{}：{}", t("缺少密钥", "Missing secret"), joined)
+    let mut secrets: Vec<String> = Vec::new();
+    let mut params: Vec<String> = Vec::new();
+    for m in missing {
+        if let Some(p) = m.strip_prefix("参数:") {
+            params.push(p.to_string());
+        } else {
+            secrets.push(m.clone());
+        }
+    }
+    secrets.sort();
+    params.sort();
+    let mut parts: Vec<String> = Vec::new();
+    if !secrets.is_empty() {
+        parts.push(format!(
+            "{}：{}",
+            t("缺少密钥", "Missing secret"),
+            secrets.join(", ")
+        ));
+    }
+    if !params.is_empty() {
+        parts.push(format!(
+            "{}：{}",
+            t("缺少参数", "Missing argument"),
+            params.join(", ")
+        ));
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("（{}）", parts.join("；"))
 }
 
 pub async fn run_http(
@@ -74,7 +120,7 @@ pub async fn run_http(
 ) -> String {
     let home = wspath::home_dir().to_string_lossy().into_owned();
     let mut missing = HashSet::new();
-    let url_string = substitute(&tool.url_template, args, None, context.workspace_root.as_ref(), &home, secret, &mut missing);
+    let url_string = substitute(&tool.url_template, args, None, context.workspace_root.as_ref(), &home, secret, true, &mut missing);
     if url_string.is_empty() {
         return format!("{}：{}", t("URL 无效", "Invalid URL"), url_string);
     }
@@ -99,14 +145,14 @@ pub async fn run_http(
         &url_string,
     );
     for (k, v) in &tool.headers {
-        let value = substitute(v, args, None, context.workspace_root.as_ref(), &home, secret, &mut missing);
+        let value = substitute(v, args, None, context.workspace_root.as_ref(), &home, secret, false, &mut missing);
         req = req.header(k, value);
     }
     if !missing.is_empty() {
         return missing_secret_message(&missing);
     }
     if method != "GET" && method != "HEAD" && !tool.body_template.is_empty() {
-        let body = substitute(&tool.body_template, args, None, context.workspace_root.as_ref(), &home, secret, &mut missing);
+        let body = substitute(&tool.body_template, args, None, context.workspace_root.as_ref(), &home, secret, false, &mut missing);
         if !missing.is_empty() {
             return missing_secret_message(&missing);
         }
@@ -195,7 +241,7 @@ pub async fn run_shell(
     let resolved_args: Vec<String> = tool
         .args_template
         .iter()
-        .map(|a| substitute(a, args, Some(&cwd), workspace.as_ref(), &home, secret, &mut missing))
+        .map(|a| substitute(a, args, Some(&cwd), workspace.as_ref(), &home, secret, false, &mut missing))
         .collect();
     if !missing.is_empty() {
         return missing_secret_message(&missing);
@@ -214,7 +260,7 @@ pub async fn run_shell(
     };
 
     let (exe, final_args, display) = if tool.use_shell {
-        let cmd_line = substitute(&tool.command, args, Some(&cwd), workspace.as_ref(), &home, secret, &mut missing);
+        let cmd_line = substitute(&tool.command, args, Some(&cwd), workspace.as_ref(), &home, secret, false, &mut missing);
         if !missing.is_empty() {
             return missing_secret_message(&missing);
         }

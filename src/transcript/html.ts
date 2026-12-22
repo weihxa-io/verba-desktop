@@ -1,7 +1,7 @@
 // 消息 → 会话 HTML（移植自 TranscriptHTML.swift / ToolPresentation.swift）。
 import type { Message_Serialize } from "../ipc/bindings";
 import { convertFileSrc } from "../ipc";
-import { escapeAttr, escapeText, markdownToHtml } from "./markdown";
+import { escapeAttr, escapeText, markdownToHtml, localImageSrc } from "./markdown";
 import { t } from "../lib/i18n.svelte";
 import { baseName } from "../lib/utils";
 
@@ -14,7 +14,8 @@ export type LinkInfo = {
 
 const ACTION_NAMES = new Set([
   "edit_file", "write_file", "delete_file", "run_command", "run_task",
-  "git_status", "git_diff", "save_to_knowledge",
+  "git_status", "git_diff", "save_to_knowledge", "save_file",
+  "generate_image", "compose_document",
 ]);
 const READ_NAMES = new Set(["read_file", "search_text", "list_dir"]);
 const TOOL_ZH: Record<string, string> = {
@@ -37,9 +38,11 @@ const TOOL_ZH: Record<string, string> = {
   web_fetch: "网页抓取",
   search_knowledge: "检索知识库",
   save_to_knowledge: "存入知识库",
+  generate_image: "生成图片",
+  compose_document: "生成文档",
 };
 
-function toolDisplayName(name?: string | null): string {
+export function toolDisplayName(name?: string | null): string {
   if (!name) return t("工具");
   const zh = TOOL_ZH[name];
   return zh ? t(zh) : name;
@@ -199,6 +202,24 @@ function toolArticle(message: Message_Serialize): string {
     const added = lines.filter((l) => l.startsWith("+ ")).length;
     const removed = lines.filter((l) => l.startsWith("- ")).length;
     summary += ` · +${added} / -${removed} ${t("行")}`;
+  }
+  // 生成图片：把结果渲染成图片网格
+  if (message.name === "generate_image") {
+    const srcs: string[] = [];
+    const re = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(detail)) !== null) srcs.push(m[1]);
+    if (srcs.length) {
+      const grid = `<div class="img-grid">${srcs
+        .map((s) => `<img class="mdimg" src="${escapeAttr(localImageSrc(s))}" data-ref="${escapeAttr(s)}">`)
+        .join("")}</div>`;
+      const label = `${t("已生成")} ${srcs.length} ${t("张图片")}`;
+      return (
+        `<article class="msg tool" data-id="${message.id}">` +
+        `<details class="toolcard" open><summary>${escapeText(label)}<span class="spacer"></span></summary>` +
+        `${grid}</details></article>`
+      );
+    }
   }
   const detailHTML = isDiff(detail) ? renderDiff(detail) : escapeText(detail);
   return (

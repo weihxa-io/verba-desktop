@@ -1,6 +1,6 @@
 [package]
 name = "verba"
-version = "0.6.0"
+version = "0.7.1"
 description = "知言 / Verba — 跨端桌面版"
 authors = ["Verba"]
 edition = "2021"
@@ -55,10 +55,15 @@ sys-locale = "0.3.2"
 notify = "8.2.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 无（OCR 于 M3 引入 objc2-vision）
+# 原生 HTML→PDF/PNG 渲染（WKWebView 打印/截图）
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSData", "NSValue", "NSGeometry", "NSURL", "NSArray", "NSDictionary", "NSKeyValueCoding"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSView", "NSWindow", "NSPrintInfo", "NSPrintOperation", "NSGraphics", "NSImage", "NSBitmapImageRep", "NSApplication"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKNavigation", "WKSnapshotConfiguration", "WKWebViewConfiguration"] }
+block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Windows OCR（WinRT Windows.Media.Ocr）
+# Windows OCR（WinRT Windows.Media.Ocr）+ WebView2 打印/截图
 windows = { version = "0.58", features = [
   "Foundation",
   "Globalization",
@@ -68,6 +73,7 @@ windows = { version = "0.58", features = [
   "Storage_Streams",
   "Win32_System_WinRT",
 ] }
+webview2-com = "0.39"
 
 [features]
 # 默认无自定义 feature；由 tauri CLI 注入 custom-protocol

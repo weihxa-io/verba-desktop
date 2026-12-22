@@ -62,9 +62,14 @@ pub async fn run_turn(
         .and_then(|c| c.workspace_path.clone())
         .filter(|p| !p.trim().is_empty())
         .map(std::path::PathBuf::from);
+    let plan_mode = conv
+        .as_ref()
+        .and_then(|c| c.workspace_mode.clone())
+        .as_deref()
+        == Some("plan");
     let ctx = ToolContext {
         workspace_root: workspace_root.clone(),
-        allow_write: settings.workspace_allow_write,
+        allow_write: settings.workspace_allow_write && !plan_mode,
         allow_shell: settings.workspace_allow_shell,
         run: Some(Arc::new(crate::tools::context::RunEnv {
             endpoint: endpoint.clone(),
@@ -85,6 +90,19 @@ pub async fn run_turn(
             t("文件相关操作请使用相对路径。", "Use relative paths for file operations.")
         )
     });
+    if plan_mode {
+        let plan = t(
+            "【计划模式】当前处于计划模式：只做调研与规划，不要创建、修改或删除任何文件，也不要产生任何内容产物。\
+             可以执行只读命令（读取文件、检索、git 查看、运行只读命令等）来充分了解情况。\
+             请给出清晰的步骤化方案，并在结尾提示：如需执行请切换到工作模式。",
+            "[Plan mode] You are in plan mode: only research and plan. Do not create, modify, or delete any files, and do not produce any artifacts. \
+             You may run read-only commands to gather information. Provide a clear step-by-step plan and finish by noting: to execute, switch to Work mode.",
+        );
+        extra_context = Some(match extra_context {
+            Some(prev) => format!("{prev}\n\n{plan}"),
+            None => plan.to_string(),
+        });
+    }
 
     // 本会话开启知识库自动检索时，先检索并注入
     let mut rag_hits: Vec<crate::rag::models::RagHit> = Vec::new();
@@ -292,6 +310,25 @@ pub async fn run_turn(
                         keep.contains(n) || n == "load_skill" || n == "read_skill_resource"
                     })
                     .unwrap_or(false)
+            });
+        }
+        // 计划模式：硬移除写/产出类工具 + 自定义/MCP/技能脚本 + 委派/交接
+        if plan_mode {
+            const FORBIDDEN: &[&str] = &[
+                "write_file", "edit_file", "delete_file", "save_file", "save_to_knowledge",
+                "generate_image", "compose_document", "run_workflow", "open", "run_skill_script",
+                "delegate", "handoff",
+            ];
+            defs.retain(|d| {
+                d.get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .map(|n| {
+                        !FORBIDDEN.contains(&n)
+                            && !n.starts_with("custom__")
+                            && !crate::mcp::manager::McpManager::is_mcp_tool(n)
+                    })
+                    .unwrap_or(true)
             });
         }
         let tools = if defs.is_empty() { None } else { Some(defs) };
@@ -678,12 +715,15 @@ pub async fn run_turn(
     // 输出护栏：提示，或按规则拦截（拦截时置为失败）
     {
         let st = app.state::<AppState>();
+        let g_enabled = st.settings.lock().unwrap().guardrails_enabled;
         let gr = st.guardrails.lock().unwrap();
-        if let Some(hit) = gr.check(&final_content, crate::guardrails::GuardrailScope::Output) {
-            let msg = format!("输出触发护栏：{}", hit.rule_name);
-            let _ = app.emit("notice://show", json!({ "message": msg.clone() }));
-            if hit.action == crate::guardrails::GuardrailAction::Block && error.is_none() {
-                error = Some(format!("已拦截：{msg}"));
+        if g_enabled {
+            if let Some(hit) = gr.check(&final_content, crate::guardrails::GuardrailScope::Output) {
+                let msg = format!("输出触发护栏：{}", hit.rule_name);
+                let _ = app.emit("notice://show", json!({ "message": msg.clone() }));
+                if hit.action == crate::guardrails::GuardrailAction::Block && error.is_none() {
+                    error = Some(format!("已拦截：{msg}"));
+                }
             }
         }
     }

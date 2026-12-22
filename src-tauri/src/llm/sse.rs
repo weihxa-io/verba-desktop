@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
@@ -12,6 +13,17 @@ use tokio::sync::mpsc;
 use crate::error::{AppError, AppResult};
 use crate::llm::types::*;
 use crate::store::models::ToolCall;
+
+/// SSE 空闲超时（秒）：长时间收不到任何字节视为停滞。可由设置覆盖。
+static IDLE_SECS: AtomicU64 = AtomicU64::new(180);
+
+/// 设置 SSE 空闲超时（秒，≥30）。
+pub fn set_idle_timeout_secs(secs: u64) {
+    IDLE_SECS.store(secs.clamp(30, 1800), Ordering::Relaxed);
+}
+fn idle_timeout() -> Duration {
+    Duration::from_secs(IDLE_SECS.load(Ordering::Relaxed).clamp(30, 1800))
+}
 
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -82,21 +94,65 @@ async fn do_stream(params: StreamParams, tx: &mpsc::Sender<StreamResult>) -> App
         )));
     }
 
+    // 兼容「不流式 / 缓冲型」服务商：若响应不是 SSE，整段读回按非流式解析
+    let is_sse = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase().contains("event-stream"))
+        .unwrap_or(false);
+    if !is_sse {
+        let body = resp.text().await.unwrap_or_default();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) else {
+            return Err(AppError::msg(format!(
+                "生成失败：响应非流式且无法解析：{}",
+                truncate(&body, 300)
+            )));
+        };
+        if let Some(err) = v.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+            return Err(AppError::msg(format!("服务器返回错误：{err}")));
+        }
+        let msg = v.pointer("/choices/0/message");
+        if let Some(content) = msg.and_then(|m| m.get("content")).and_then(|c| c.as_str()) {
+            if !content.is_empty() {
+                let _ = tx.send(Ok(StreamEvent::Content(content.to_string()))).await;
+            }
+        }
+        if let Some(calls) = msg.and_then(|m| m.get("tool_calls")).and_then(|c| c.as_array()) {
+            for c in calls {
+                let id = c.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let name = c.pointer("/function/name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let arguments = c.pointer("/function/arguments").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if !name.is_empty() {
+                    let _ = tx.send(Ok(StreamEvent::ToolCall(ToolCall { id, name, arguments }))).await;
+                }
+            }
+        }
+        let _ = tx.send(Ok(StreamEvent::Finished { reason: None })).await;
+        return Ok(());
+    }
+
     let mut stream = resp.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut tool_acc: BTreeMap<i64, (String, String, String)> = BTreeMap::new();
     let mut last_finish: Option<String> = None;
+    // 总上限兜底（空闲超时 ×16），避免永久挂死
+    let deadline = Instant::now() + idle_timeout() * 16;
 
     'outer: loop {
+        if Instant::now() > deadline {
+            return Err(AppError::msg("生成超时：总时长超限"));
+        }
         // 空闲超时：长时间收不到任何数据视为连接停滞，避免永久卡死
-        let next = tokio::time::timeout(Duration::from_secs(60), stream.next()).await;
+        let next = tokio::time::timeout(idle_timeout(), stream.next()).await;
         let chunk = match next {
             Ok(Some(c)) => c?,
             Ok(None) => break 'outer,
             Err(_) => {
-                return Err(AppError::msg(
-                    "生成超时：长时间未收到数据（请检查网络或代理）",
-                ))
+                return Err(AppError::msg(format!(
+                    "生成超时：{} 秒未收到数据（可在设置中调大请求超时，或检查网络/代理/中转是否缓冲了流式响应）",
+                    idle_timeout().as_secs()
+                )))
             }
         };
         buffer.extend_from_slice(&chunk);
@@ -212,6 +268,8 @@ async fn send_request(params: &StreamParams, include_usage: bool) -> AppResult<r
         .post(&params.endpoint)
         .header("Content-Type", "application/json")
         .header("Accept", "text/event-stream")
+        .header("Cache-Control", "no-cache")
+        .header("X-Accel-Buffering", "no")
         .header("Authorization", format!("Bearer {}", params.api_key))
         .json(&request)
         .send()

@@ -245,6 +245,16 @@ details.reasoning .reason-text {
   border: 1px solid var(--sep); border-radius: var(--radius); cursor: zoom-in;
 }
 
+/* 内联图片（生成图 / 本地图） */
+img.mdimg {
+  max-width: min(100%, 420px); max-height: 420px; height: auto; display: block;
+  margin: 8px 0; border: 1px solid var(--sep); border-radius: var(--radius);
+  cursor: zoom-in; background: var(--code-bg);
+}
+/* 生成图结果网格 */
+.img-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.img-grid img.mdimg { max-width: 200px; max-height: 200px; margin: 0; }
+
 /* 流式：已完成块（Markdown）+ 进行中尾部（纯文本） */
 .stream-blocks > .md-block { margin: 8px 0; }
 .stream-blocks > .md-block:first-child { margin-top: 0; }

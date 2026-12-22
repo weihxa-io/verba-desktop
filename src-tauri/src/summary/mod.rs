@@ -142,7 +142,8 @@ fn render_transcript(messages: &[Message]) -> String {
     messages
         .iter()
         .filter_map(|m| {
-            let text = m.content.trim();
+            let text = crate::llm::payload::strip_images(m.content.trim());
+            let text = text.trim();
             if text.is_empty() {
                 return None;
             }
