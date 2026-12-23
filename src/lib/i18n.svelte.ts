@@ -247,6 +247,7 @@ const EN: Record<string, string> = {
   导出技能: "Export skill",
   已导出技能: "Skill exported",
   "限定工具（逗号分隔，可留空）": "Restrict tools (comma-separated, optional)",
+  "未勾选任何工具（等于禁止调用工具）": "No tools selected (tool calls will be forbidden)",
   无图片: "No image",
   已保存图片: "Image saved",
   已禁用: "Disabled",

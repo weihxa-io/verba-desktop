@@ -35,6 +35,7 @@ pub async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    crate::platform::no_window(&mut cmd);
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
@@ -99,11 +100,12 @@ fn terminate(child: &mut tokio::process::Child) {
     #[cfg(windows)]
     {
         if let Some(pid) = child.id() {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
+            let mut cmd = std::process::Command::new("taskkill");
+            cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+                .stderr(Stdio::null());
+            crate::platform::no_window(&mut cmd);
+            let _ = cmd.status();
         }
     }
     let _ = child.start_kill();

@@ -46,8 +46,10 @@ fn windows_proxy_env() -> HashMap<String, String> {
     const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
     fn query(value: &str) -> Option<String> {
-        let out = std::process::Command::new("reg")
-            .args(["query", KEY, "/v", value])
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args(["query", KEY, "/v", value]);
+        crate::platform::no_window(&mut cmd);
+        let out = cmd
             .output()
             .ok()?;
         if !out.status.success() {

@@ -271,6 +271,43 @@ impl Runner {
                 .filter(|s| !s.is_empty())
                 .collect();
             let item_var = if node.config.item_var.is_empty() { "item".to_string() } else { node.config.item_var.clone() };
+
+            // 工具型迭代（无子图）：逐项并发（受并行数上限约束），结果按发起顺序合并。
+            // 图片批量生成等场景从串行提速约 N/并行数 倍；图文对应关系由索引排序保证。
+            if matches!(node.node_type, WorkflowNodeType::Tool)
+                && !graph.subgraphs.get(&node.id).map(|s| !s.nodes.is_empty()).unwrap_or(false)
+            {
+                let limit = {
+                    let st = self.app.state::<AppState>();
+                    let n = st.settings.lock().unwrap().parallel_limit() as usize;
+                    n
+                };
+                let sem = Arc::new(tokio::sync::Semaphore::new(limit.max(1)));
+                let mut futs = Vec::new();
+                for (i, item) in items.iter().enumerate() {
+                    let sem = sem.clone();
+                    let mut v = vars.clone();
+                    v.insert(item_var.clone(), item.clone());
+                    v.insert("index".to_string(), (i + 1).to_string());
+                    let node2 = node.clone();
+                    futs.push(async move {
+                        let _permit = sem.acquire().await.ok();
+                        if self.cancel.load(Ordering::Relaxed) {
+                            return (i, Err("__cancelled__".to_string()));
+                        }
+                        (i, self.core_action(&node2, graph, &v, inputs, predecessors).await)
+                    });
+                }
+                let mut rs = futures_util::future::join_all(futs).await;
+                // join_all 全部完成后按索引重排（与 generate_image 同理：完成顺序 ≠ 发起顺序）
+                rs.sort_by_key(|(i, _)| *i);
+                let mut outs: Vec<String> = Vec::new();
+                for (_, r) in rs {
+                    outs.push(r?.0);
+                }
+                return Ok((outs.join("\n\n"), None));
+            }
+
             let mut outs: Vec<String> = Vec::new();
             for (i, item) in items.iter().enumerate() {
                 if self.cancel.load(Ordering::Relaxed) {

@@ -14,7 +14,6 @@ import { initLang, wireLangEvents, t } from "./i18n.svelte";
 import { initTheme, accentHex } from "./theme.svelte";
 import { openWindow, type WindowLabel } from "./windows";
 import { baseName } from "./utils";
-import { renderCompose } from "./composeRender";
 
 export type ToolInfo = {
   name: string;
@@ -396,11 +395,6 @@ export async function initApp(): Promise<UnlistenFn[]> {
     }),
   );
   un.push(
-    await listen("compose://render", (e) => {
-      void renderCompose(e.payload as any);
-    }),
-  );
-  un.push(
     await listen("run://begin", (e) => {
       const p = e.payload as { command: string };
       app.runOutput = `$ ${p.command}\n`;
@@ -478,17 +472,6 @@ export async function initApp(): Promise<UnlistenFn[]> {
         } catch (err) {
           app.notice = String(err);
         }
-      }
-    }),
-  );
-  un.push(
-    await listen("menu://check-update", async () => {
-      try {
-        const { check } = await import("@tauri-apps/plugin-updater");
-        const update = await check();
-        app.notice = update ? `发现新版本：${update.version}` : "已是最新版本";
-      } catch (err) {
-        app.notice = `检查更新失败：${err}`;
       }
     }),
   );

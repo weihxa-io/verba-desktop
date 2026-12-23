@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { commands, convertFileSrc } from "../ipc";
+  import { decodeVerbaFile } from "../transcript/markdown";
   import { t } from "../lib/i18n.svelte";
   import { save } from "@tauri-apps/plugin-dialog";
 
@@ -17,7 +18,7 @@
   let unlisten: (() => void) | null = null;
 
   function localPath(ref: string): string {
-    if (ref.startsWith("verba-file://")) return decodeURIComponent(ref.slice("verba-file://".length));
+    if (ref.startsWith("verba-file://")) return decodeVerbaFile(ref);
     return ref;
   }
   function imgSrc(ref: string): string {

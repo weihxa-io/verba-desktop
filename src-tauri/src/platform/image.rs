@@ -20,14 +20,14 @@ fn http_message(code: u16, body: &str) -> String {
     }
 }
 
-/// 生成单张图片，返回原始字节（通常为 PNG）。
+/// 生成单张图片，返回 (原始字节, 服务端 usage(prompt_tokens, completion_tokens)——部分网关不返回)。
 pub async fn generate(
     base_url: &str,
     api_key: &str,
     model_id: &str,
     prompt: &str,
     size: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, Option<(i64, i64)>), String> {
     if api_key.is_empty() {
         return Err("未配置 API Key，请在设置中填写并保存".to_string());
     }
@@ -58,6 +58,16 @@ pub async fn generate(
     }
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| "接口返回格式不支持".to_string())?;
+    // 服务端 usage（OpenAI images API 与主流兼容网关返回；缺省由调用方估算）
+    let api_usage = v.get("usage").and_then(|u| {
+        Some((
+            u.get("prompt_tokens").and_then(|x| x.as_i64()).unwrap_or(0),
+            u.get("completion_tokens")
+                .or_else(|| u.get("output_tokens"))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0),
+        ))
+    });
     let item = v
         .get("data")
         .and_then(|d| d.get(0))
@@ -67,7 +77,7 @@ pub async fn generate(
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|_| "图片数据解析失败".to_string())?;
-        return Ok(bytes);
+        return Ok((bytes, api_usage));
     }
     if let Some(u) = item.get("url").and_then(|x| x.as_str()) {
         let dl = crate::platform::proxy::client_builder()
@@ -78,7 +88,8 @@ pub async fn generate(
         if !r.status().is_success() {
             return Err(format!("图片下载失败（HTTP {}）", r.status().as_u16()));
         }
-        return Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec());
+        let bytes = r.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        return Ok((bytes, api_usage));
     }
     Err("接口返回格式不支持".to_string())
 }

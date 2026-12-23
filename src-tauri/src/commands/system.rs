@@ -29,20 +29,6 @@ pub fn write_binary_base64(path: String, data: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// 前端 compose 渲染完成回传。
-#[tauri::command]
-pub fn compose_render_done(
-    state: tauri::State<'_, crate::state::AppState>,
-    request_id: String,
-    ok: bool,
-    error: String,
-) -> CmdResult<()> {
-    if let Some(tx) = state.compose_renders.lock().unwrap().remove(&request_id) {
-        let _ = tx.send((ok, error));
-    }
-    Ok(())
-}
-
 /// 已下载字体数量。
 #[tauri::command]
 pub fn font_count(state: tauri::State<'_, crate::state::AppState>) -> usize {

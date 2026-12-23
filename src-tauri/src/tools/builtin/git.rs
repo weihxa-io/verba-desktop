@@ -68,11 +68,10 @@ pub async fn git_diff(arguments: &str, context: &ToolContext) -> String {
 }
 
 async fn run_git(arguments: &[String], root: &std::path::Path) -> (i32, String) {
-    let mut args = vec!["git".to_string()];
-    args.extend_from_slice(arguments);
+    // 直接 PATH 解析 git（Windows 上没有 /usr/bin/env）
     let result = process::run(
-        &PathBuf::from("/usr/bin/env"),
-        &args,
+        &PathBuf::from("git"),
+        arguments,
         Some(root),
         Some(&HashMap::new()),
         Duration::from_secs(30),

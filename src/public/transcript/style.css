@@ -37,7 +37,7 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--fg);
-  font: var(--fs-body)/var(--line) -apple-system, "Helvetica Neue", "PingFang SC", sans-serif;
+  font: var(--fs-body)/var(--line) -apple-system, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing: antialiased;
   word-break: break-word;
 }

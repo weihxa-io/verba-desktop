@@ -81,6 +81,7 @@
 
   let sheet = $state("");
   let ed: any = $state({});
+  let skillToolsOpen = $state(false);
   let pendingConfirm = $state<{ title: string; message: string; confirmText: string; run: () => void } | null>(null);
   function confirmPending() {
     const a = pendingConfirm;
@@ -116,6 +117,8 @@
       skillEnabled = s.enabled;
       skillAllowScripts = s.allowScripts;
       skillUserDir = s.userDir;
+      // 技能编辑弹窗的「限定工具」选择器需要工具清单
+      toolOptions = (await commands.toolList()).map((x: any) => ({ name: x.name, displayName: x.displayName }));
       conversations = await commands.convList();
       chatModels = (await commands.modelList()).filter((m: any) => m.kind === "chat");
     } else if (tab === "guardrails") {
@@ -172,13 +175,10 @@
   async function setSkillEnabled(v: boolean) { skillEnabled = v; await commands.skillSetEnabled(v); }
   async function setSkillOn(id: string, v: boolean) { await commands.skillSetOn(id, v); await loadCurrent(); }
   async function setAllowScripts(v: boolean) { skillAllowScripts = v; await commands.skillSetAllowScripts(v); }
-  function editSkill(s: any) { ed = { ...s, toolsText: (s.declaredTools ?? []).join(", ") }; sheet = "skill"; }
-  function newSkill() { ed = { id: `skill-${Date.now()}`, name: "", description: "", instructions: "", source: "user", resources: [], declaredTools: null, toolsText: "" }; sheet = "skill"; }
+  function editSkill(s: any) { ed = { ...s }; skillToolsOpen = false; sheet = "skill"; }
+  function newSkill() { ed = { id: `skill-${Date.now()}`, name: "", description: "", instructions: "", source: "user", resources: [], declaredTools: null }; skillToolsOpen = false; sheet = "skill"; }
   async function saveSkill() {
-    const tools = ed.toolsText?.trim()
-      ? String(ed.toolsText).split(",").map((x: string) => x.trim()).filter(Boolean)
-      : null;
-    await commands.skillWrite(ed.id, ed.name, ed.description, ed.instructions, tools);
+    await commands.skillWrite(ed.id, ed.name, ed.description, ed.instructions, Array.isArray(ed.declaredTools) ? ed.declaredTools : null);
     sheet = "";
     await loadCurrent();
   }
@@ -746,7 +746,39 @@
   <Field label={t("描述")} bind:value={ed.description} />
   <label class="flex flex-col gap-1 text-xs text-muted-foreground"><span>{t("指令")}</span><textarea class="resize-y rounded-md border border-input bg-background p-2 text-[13px] text-foreground outline-none" bind:value={ed.instructions} rows="10"></textarea></label>
   {#if ed.source !== "builtin"}
-    <Field label={t("限定工具（逗号分隔，可留空）")} bind:value={ed.toolsText} placeholder="read_file, list_dir" />
+    <div class="flex flex-col gap-1.5">
+      <div class="flex items-center justify-between text-xs text-muted-foreground">
+        <span>{t("限定工具")}</span>
+        <Toggle checked={!!ed.declaredTools} onchange={(v) => (ed.declaredTools = v ? [] : null)} />
+      </div>
+      {#if ed.declaredTools}
+        <details class="rounded-md border border-border" bind:open={skillToolsOpen}>
+          <summary class="flex cursor-pointer select-none items-center justify-between px-2.5 py-1.5 text-[12px] text-foreground">
+            <span>{ed.declaredTools.length} / {toolOptions.length}</span>
+            <span class={`transition-transform ${skillToolsOpen ? "rotate-180" : ""}`}><Icon name="chevron.down" size={11} /></span>
+          </summary>
+          <div class="grid max-h-[170px] grid-cols-2 gap-x-3 overflow-y-auto border-t border-border px-2.5 py-2">
+            {#each toolOptions as x (x.name)}
+              <label class="flex items-center gap-1.5 text-[11px]" title={x.name}>
+                <input
+                  type="checkbox"
+                  checked={ed.declaredTools.includes(x.name)}
+                  onchange={() => {
+                    ed.declaredTools = ed.declaredTools.includes(x.name)
+                      ? ed.declaredTools.filter((v: string) => v !== x.name)
+                      : [...ed.declaredTools, x.name];
+                  }}
+                />
+                <span class="truncate">{x.displayName}</span>
+              </label>
+            {/each}
+          </div>
+        </details>
+        {#if ed.declaredTools.length === 0}
+          <div class="text-[11px] text-muted-foreground">{t("未勾选任何工具（等于禁止调用工具）")}</div>
+        {/if}
+      {/if}
+    </div>
   {/if}
   {#if ed.source === "user"}
     <div class="flex flex-col gap-1.5">

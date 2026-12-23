@@ -127,12 +127,14 @@ impl WorkspaceCommandConfig {
             };
         }
         if exists("pyproject.toml") || exists("requirements.txt") || exists("setup.py") {
+            // Windows 官方 Python 没有 python3.exe（是 python.exe / py.exe）
+            let py = if cfg!(windows) { "python" } else { "python3" };
             return Self {
                 detected_type: "Python".into(),
                 build: None,
-                test: Some("python3 -m pytest".into()),
+                test: Some(format!("{py} -m pytest")),
                 run: None,
-                lint: Some("python3 -m ruff check .".into()),
+                lint: Some(format!("{py} -m ruff check .")),
             };
         }
         if exists("Makefile") || exists("makefile") {

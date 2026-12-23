@@ -59,10 +59,12 @@
       return;
     }
     if (!modeDisabled) {
-      const needCmd = modeMods.includes("cmd");
+      // Windows 上没有 Cmd：设置里的「cmd」修饰键按 Ctrl 解释（与全局热键 CommandOrControl 一致）
+      const isWin = navigator.platform.toLowerCase().includes("win");
+      const needCmd = isWin ? modeMods.includes("ctrl") : modeMods.includes("cmd");
       const needShift = modeMods.includes("shift");
       const needAlt = modeMods.includes("alt");
-      const needCtrl = modeMods.includes("ctrl");
+      const needCtrl = isWin ? modeMods.includes("cmd") : modeMods.includes("ctrl");
       if (
         e.key.toLowerCase() === modeKey.toLowerCase() &&
         e.metaKey === needCmd &&

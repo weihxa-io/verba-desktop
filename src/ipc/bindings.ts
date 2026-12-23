@@ -12,8 +12,6 @@ export const commands = {
 	saveImage: (src: string, target: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_image", { src, target }, options),
 	/** 写入 base64 编码的二进制文件（compose_document 渲染结果落盘）。 */
 	writeBinaryBase64: (path: string, data: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_binary_base64", { path, data }, options),
-	/** 前端 compose 渲染完成回传。 */
-	composeRenderDone: (requestId: string, ok: boolean, error: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("compose_render_done", { requestId, ok, error }, options),
 	/** 已下载字体数量。 */
 	fontCount: (options?: InvokeOptions) => __TAURI_INVOKE<number>("font_count", undefined, options),
 	/** 清空已下载字体。 */

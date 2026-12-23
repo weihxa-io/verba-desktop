@@ -285,12 +285,19 @@ pub async fn run_shell(
             .chain(resolved_args.clone())
             .collect::<Vec<_>>()
             .join(" ");
-        let mut fa = vec![tool.command.clone()];
-        fa.extend(resolved_args);
+        // Windows：npx/tsc 等常见工具是 .cmd shim，直接 spawn 会失败，统一经 cmd /C 包装
         #[cfg(windows)]
-        let r = (PathBuf::from(&tool.command), fa, display);
+        let r = {
+            let mut a = vec!["/C".to_string(), tool.command.clone()];
+            a.extend(resolved_args);
+            (PathBuf::from("cmd"), a, display)
+        };
         #[cfg(not(windows))]
-        let r = (PathBuf::from("/usr/bin/env"), fa, display);
+        let r = {
+            let mut fa = vec![tool.command.clone()];
+            fa.extend(resolved_args);
+            (PathBuf::from("/usr/bin/env"), fa, display)
+        };
         r
     };
 

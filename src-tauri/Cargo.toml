@@ -21,7 +21,6 @@ tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-store = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
@@ -53,17 +52,13 @@ quick-xml = "0.36"
 pdf-extract = "0.12.1"
 sys-locale = "0.3.2"
 notify = "8.2.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 原生 HTML→PDF/PNG 渲染（WKWebView 打印/截图）
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSData", "NSValue", "NSGeometry", "NSURL", "NSArray", "NSDictionary", "NSKeyValueCoding"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSView", "NSWindow", "NSPrintInfo", "NSPrintOperation", "NSGraphics", "NSImage", "NSBitmapImageRep", "NSApplication"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKNavigation", "WKSnapshotConfiguration", "WKWebViewConfiguration"] }
-block2 = "0.6"
+# 无（渲染用 chrome-headless-shell sidecar；OCR 用 verbocr sidecar）
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Windows OCR（WinRT Windows.Media.Ocr）+ WebView2 打印/截图
+# Windows OCR（WinRT Windows.Media.Ocr）
 windows = { version = "0.58", features = [
   "Foundation",
   "Globalization",
@@ -73,14 +68,13 @@ windows = { version = "0.58", features = [
   "Storage_Streams",
   "Win32_System_WinRT",
 ] }
-webview2-com = "0.39"
 
 [features]
 # 默认无自定义 feature；由 tauri CLI 注入 custom-protocol
 custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]
-panic = "abort"
+# 不设 panic=abort：避免任何 panic（含 objc2 异常）直接 abort 整个应用；允许 unwind 以便兜底
 codegen-units = 1
 lto = true
 opt-level = "s"

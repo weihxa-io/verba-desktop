@@ -594,8 +594,15 @@ fn aspect_size(raw: &str) -> Option<&'static str> {
 }
 
 /// 百分号编码路径（保留 unreserved 与 '/'）。
+/// Windows 绝对路径（C:\...）会补前导 '/' 使其落在 URL path 段而非 authority 段（协议处理器会剥掉）。
 fn encode_path(p: &str) -> String {
-    let mut out = String::with_capacity(p.len());
+    let mut out = String::with_capacity(p.len() + 1);
+    // Windows 盘符路径：补前导 /（verba-file://C%3A... 会把整段当 host）
+    if p.as_bytes().first().is_some_and(|c| c.is_ascii_alphabetic())
+        && p.as_bytes().get(1) == Some(&b':')
+    {
+        out.push('/');
+    }
     for b in p.as_bytes() {
         let c = *b as char;
         if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '/') {
@@ -638,7 +645,7 @@ async fn generate_image_tool(
     };
 
     // 解析默认图片模型
-    let (model_id, base_url, api_key, model_default_size, parallel) = {
+    let (model_id, base_url, api_key, model_default_size, parallel, provider_id, provider_name, model_config_id, display_name) = {
         let s = state.settings.lock().unwrap();
         let mid = match s.image_model_id.clone() {
             Some(m) if !m.is_empty() => m,
@@ -661,6 +668,10 @@ async fn generate_image_tool(
             key,
             model.image_size.clone(),
             s.parallel_limit() as usize,
+            provider.id.clone(),
+            provider.name.clone(),
+            mid.clone(),
+            model.display_name.clone(),
         )
     };
 
@@ -685,7 +696,7 @@ async fn generate_image_tool(
     let dir = crate::platform::image::images_dir(&state.data_dir);
     let sem = Arc::new(tokio::sync::Semaphore::new(parallel.max(1)));
     let mut set = tokio::task::JoinSet::new();
-    for prompt in prompts.iter() {
+    for (idx, prompt) in prompts.iter().enumerate() {
         let sem = sem.clone();
         let base_url = base_url.clone();
         let api_key = api_key.clone();
@@ -695,24 +706,71 @@ async fn generate_image_tool(
         let prompt = prompt.clone();
         set.spawn(async move {
             let _permit = sem.acquire().await.ok();
-            match crate::platform::image::generate(&base_url, &api_key, &model_id, &prompt, &size)
-                .await
-            {
-                Ok(bytes) => crate::platform::image::save_png(&dir, &bytes).ok(),
-                Err(_) => None,
-            }
+            // 带索引返回：并发完成顺序不定，最终必须按发起顺序对齐（保证图文对应）
+            let (p, usage) =
+                match crate::platform::image::generate(&base_url, &api_key, &model_id, &prompt, &size)
+                    .await
+                {
+                    Ok((bytes, usage)) => (crate::platform::image::save_png(&dir, &bytes).ok(), usage),
+                    Err(_) => (None, None),
+                };
+            (idx, p, usage)
         });
     }
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut results: Vec<(usize, Option<std::path::PathBuf>, Option<(i64, i64)>)> = Vec::new();
     while let Some(r) = set.join_next().await {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             break;
         }
-        if let Ok(Some(p)) = r {
-            paths.push(p);
+        if let Ok(pair) = r {
+            results.push(pair);
         }
     }
+    // 按发起顺序重排（join_next 返回的是完成顺序）
+    results.sort_by_key(|(i, _, _)| *i);
+    let paths: Vec<std::path::PathBuf> = results.iter().filter_map(|(_, p, _)| p.clone()).collect();
+    let failed: Vec<usize> = results
+        .iter()
+        .filter(|(_, p, _)| p.is_none())
+        .map(|(i, _, _)| *i + 1)
+        .collect();
     reporter.status(None);
+
+    // 用量统计：优先服务端 usage；API 未返回时按成功项的 prompt 估算（与对话路径兜底语义一致）
+    {
+        let mut p_total = 0i64;
+        let mut c_total = 0i64;
+        let mut estimated = false;
+        for (i, p, usage) in &results {
+            if p.is_none() {
+                continue;
+            }
+            match usage {
+                Some((pt, ct)) => {
+                    p_total += pt;
+                    c_total += ct;
+                }
+                None => {
+                    if let Some(prompt) = prompts.get(*i) {
+                        p_total += crate::usage::estimate_text(prompt);
+                        estimated = true;
+                    }
+                }
+            }
+        }
+        if p_total > 0 || c_total > 0 {
+            let _ = crate::usage::record(
+                &state.db,
+                &provider_id,
+                &provider_name,
+                &model_config_id,
+                &display_name,
+                p_total,
+                c_total,
+                estimated,
+            );
+        }
+    }
 
     if paths.is_empty() {
         return "生成图片失败。".to_string();
@@ -729,23 +787,42 @@ async fn generate_image_tool(
     }
 
     let mut lines: Vec<String> = Vec::new();
-    lines.push(if paths.len() > 1 {
-        format!("已生成 {} 张图片（尺寸 {}）：", paths.len(), size)
+    lines.push(if prompts.len() > 1 {
+        format!(
+            "已生成 {}/{} 张图片（尺寸 {}），按请求顺序编号：",
+            paths.len(),
+            prompts.len(),
+            size
+        )
     } else {
         format!("已生成图片（尺寸 {}）：", size)
     });
-    for p in &paths {
-        let encoded = encode_path(&p.to_string_lossy());
-        lines.push(format!("![生成的图片](verba-file://{encoded})"));
+    // 编号列表：编号即请求顺序（第 N 个 prompt → 第 N 张图），失败项显式占位防止错位
+    for (idx, p, _) in &results {
+        match p {
+            Some(p) => {
+                let encoded = encode_path(&p.to_string_lossy());
+                lines.push(format!("{}. ![生成的图片](verba-file://{encoded})", idx + 1));
+            }
+            None => lines.push(format!("{}. （第 {} 张生成失败）", idx + 1, idx + 1)),
+        }
     }
     let mut manifest = vec![
-        "【图片文件】（可在 compose_document 中直接引用这些文件名，请勿重复生成）".to_string(),
+        "【图片文件】（与上面编号一一对应；可在 compose_document 中直接引用这些文件名，请勿重复生成）".to_string(),
     ];
-    for (i, p) in paths.iter().enumerate() {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        manifest.push(format!("{}. {}", i + 1, name));
+    for (idx, p, _) in &results {
+        match p {
+            Some(p) => {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                manifest.push(format!("{}. {}", idx + 1, name));
+            }
+            None => manifest.push(format!("{}. （生成失败）", idx + 1)),
+        }
     }
     lines.push(manifest.join("\n"));
+    if !failed.is_empty() {
+        lines.push(format!("注意：第 {} 张生成失败，其余编号顺序不受影响。", failed.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("、")));
+    }
     if should_save {
         lines.push("（已另存一份到「知言输出」）".to_string());
     }
@@ -764,7 +841,7 @@ fn font_mime(ext: &str) -> &'static str {
     }
 }
 
-fn font_format(ext: &str) -> &'static str {
+pub(crate) fn font_format(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "woff2" => "woff2",
         "woff" => "woff",
@@ -814,17 +891,8 @@ async fn fetch_font_tool(state: &AppState, arguments: &str, reporter: &Reporter)
                 fam,
             )
         } else if let Some(fam) = family_arg.clone() {
-            let lower = fam.to_lowercase();
-            let hit = KNOWN_FONTS
-                .iter()
-                .find(|(keys, _, _)| keys.iter().any(|k| lower.contains(&k.to_lowercase())));
-            match hit {
-                Some((_, id, css_family)) => (
-                    id.to_string(),
-                    css_family.to_string(),
-                    vec![format!("/files/{id}-chinese-simplified-400-normal.woff2")],
-                    fam,
-                ),
+            match resolve_known_font(&fam) {
+                Some((slug, css_family, candidates)) => (slug, css_family, candidates, fam),
                 None => {
                     return format!(
                         "未识别字体「{fam}」。可用的内置字体：站酷快乐体 / 站酷庆科黄油体 / 站酷小薇 / 马善政 / 龙藏 / 刘建毛草 / 志莽行书 / 思源黑体 / 思源宋体；或直接传字体文件 url。"
@@ -835,28 +903,61 @@ async fn fetch_font_tool(state: &AppState, arguments: &str, reporter: &Reporter)
             return "下载失败：请提供 family（字体名）或 url（字体文件地址）。".to_string();
         };
 
-    let data_dir = &state.data_dir;
-
     // 先查本地缓存（命中不联网）
-    if let Some(path) = crate::platform::font::existing(data_dir, &slug) {
+    if let Some(path) = crate::platform::font::existing(&state.data_dir, &slug) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("woff2");
         return font_result(&css_family, &path.display().to_string(), ext, &slug);
     }
 
     reporter.status(Some(format!("正在下载字体 {family_input}…")));
+    let got = download_font_to_cache(&state.data_dir, &slug, &candidates).await;
+    reporter.status(None);
+    match got {
+        Some((path, ext)) => font_result(&css_family, &path.display().to_string(), &ext, &slug),
+        None => format!(
+            "字體「{family_input}」下载失败（镜像均不可用）。请改用系统圆体/楷体字体栈，不要卡住。"
+        ),
+    }
+}
+
+/// 内置映射：字体族名 → (fontsource slug, CSS 族名, 包内候选路径)。
+fn resolve_known_font(family: &str) -> Option<(String, String, Vec<String>)> {
+    let lower = family.to_lowercase();
+    KNOWN_FONTS
+        .iter()
+        .find(|(keys, _, _)| keys.iter().any(|k| lower.contains(&k.to_lowercase())))
+        .map(|(_, id, css)| {
+            (
+                id.to_string(),
+                css.to_string(),
+                vec![format!("/files/{id}-chinese-simplified-400-normal.woff2")],
+            )
+        })
+}
+
+/// 系统自带字体（无需下载/内联）。
+fn is_system_font(lower: &str) -> bool {
+    const SYSTEM: &[&str] = &[
+        "sans-serif", "serif", "monospace", "cursive", "fantasy", "system-ui", "ui-", "-apple-system",
+        "pingfang", "hiragino", "yuanti", "youyuan", "heiti", "songti", "kaiti", "fangsong",
+        "arial", "helvetica", "times", "georgia", "verdana", "simsun", "simhei", "microsoft", "yahei",
+        "雅黑", "宋体", "黑体", "楷体", "仿宋", "圆体", "苹方",
+    ];
+    SYSTEM.iter().any(|s| lower.contains(s))
+}
+
+/// 从镜像下载字体到本地缓存，返回 (路径, 扩展名)。
+async fn download_font_to_cache(
+    data_dir: &std::path::Path,
+    slug: &str,
+    candidates: &[String],
+) -> Option<(std::path::PathBuf, String)> {
     let client = crate::platform::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(60))
-        .build();
-    let client = match client {
-        Ok(c) => c,
-        Err(e) => {
-            reporter.status(None);
-            return format!("下载字体失败：{e}");
-        }
-    };
-
+        .build()
+        .ok()?;
     for mirror in FONT_MIRRORS {
-        for cand in &candidates {
+        for cand in candidates {
             let full = if cand.starts_with("http") {
                 // jsdelivr 直链：改写 host 到镜像
                 if let Some(stripped) = cand
@@ -879,18 +980,56 @@ async fn fetch_font_tool(state: &AppState, arguments: &str, reporter: &Reporter)
                             let dir = crate::platform::font::directory(data_dir);
                             let _ = std::fs::create_dir_all(&dir);
                             let path = dir.join(format!("{slug}.{ext}"));
-                            let _ = std::fs::write(&path, &bytes);
-                            reporter.status(None);
-                            return font_result(&css_family, &path.display().to_string(), &ext, &slug);
+                            if std::fs::write(&path, &bytes).is_ok() {
+                                return Some((path, ext));
+                            }
                         }
                     }
                 }
             }
         }
     }
+    None
+}
 
-    reporter.status(None);
-    format!("字體「{family_input}」下载失败（镜像均不可用）。请改用系统圆体/楷体字体栈，不要卡住。")
+/// compose 渲染前解析 HTML 引用的字体族名：内置映射可联网下载，未知名仅查本地缓存；系统字体跳过。
+/// 返回 (字体文件路径, 扩展名)。
+pub(crate) async fn resolve_font_for_inline(
+    state: &AppState,
+    family: &str,
+    reporter: &Reporter,
+) -> Option<(std::path::PathBuf, String)> {
+    let f = family.trim().trim_matches('"').trim_matches('\'').trim();
+    if f.is_empty() {
+        return None;
+    }
+    let known = resolve_known_font(f);
+    if known.is_none() && is_system_font(&f.to_lowercase()) {
+        return None;
+    }
+    if let Some((slug, _, candidates)) = known {
+        if let Some(p) = crate::platform::font::existing(&state.data_dir, &slug) {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("woff2").to_string();
+            return Some((p, ext));
+        }
+        reporter.status(Some(format!("正在下载字体 {f}…")));
+        let r = download_font_to_cache(&state.data_dir, &slug, &candidates).await;
+        reporter.status(None);
+        return r;
+    }
+    // 未知名：仅本地缓存（按 slug 化文件主名匹配）
+    let slug: String = f
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        return None;
+    }
+    crate::platform::font::existing(&state.data_dir, &slug).map(|p| {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("woff2").to_string();
+        (p, ext)
+    })
 }
 
 fn font_result(css_family: &str, path: &str, ext: &str, slug: &str) -> String {

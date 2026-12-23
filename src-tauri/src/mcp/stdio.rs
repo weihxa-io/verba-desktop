@@ -29,19 +29,39 @@ pub struct RemoteTool {
 
 impl McpStdioClient {
     pub async fn start(config: &McpServerConfig) -> Result<Self, String> {
-        let mut cmd = if config.command.starts_with('/') {
-            let mut c = Command::new(&config.command);
+        // Windows：绝对路径（含盘符/反斜杠）直接 spawn；npx/uvx 等是 .cmd shim，必须经 cmd /C 包装。
+        // Unix：绝对路径直接 spawn，其余经 /usr/bin/env 解析。
+        let is_absolute = config.command.starts_with('/')
+            || config.command.contains('\\')
+            || (config.command.len() >= 2 && config.command.as_bytes()[1] == b':');
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = if is_absolute {
+                Command::new(&config.command)
+            } else {
+                let mut c = Command::new("cmd");
+                c.arg("/C").arg(&config.command);
+                c
+            };
             c.args(&config.args);
             c
-        } else {
-            let mut c = Command::new("/usr/bin/env");
-            c.arg(&config.command);
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = if is_absolute {
+                Command::new(&config.command)
+            } else {
+                let mut c = Command::new("/usr/bin/env");
+                c.arg(&config.command);
+                c
+            };
             c.args(&config.args);
             c
         };
         for (k, v) in &config.env {
             cmd.env(k, v);
         }
+        crate::platform::no_window(&mut cmd);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

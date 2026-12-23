@@ -679,7 +679,10 @@ fn open_target(target: &str) -> std::io::Result<()> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd").args(["/C", "start", "", target]).status().map(|_| ())
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", target]);
+        crate::platform::no_window(&mut cmd);
+        cmd.status().map(|_| ())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

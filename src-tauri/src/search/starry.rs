@@ -94,11 +94,12 @@ fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
         if let Some(pid) = child.id() {
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
+            let mut cmd = std::process::Command::new("taskkill");
+            cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+                .stderr(Stdio::null());
+            crate::platform::no_window(&mut cmd);
+            let _ = cmd.status();
         }
     }
     let _ = child.start_kill();
@@ -119,6 +120,7 @@ async fn launch(proxy_env: &HashMap<String, String>, inner: &mut Inner) -> AppRe
     for (k, v) in proxy_env {
         command.env(k, v);
     }
+    crate::platform::no_window(&mut command);
 
     let mut child = command
         .spawn()

@@ -120,9 +120,10 @@ pub async fn skill_import_url(state: State<'_, AppState>, url: String) -> CmdRes
 
     // Git 仓库：浅克隆
     let tmp = std::env::temp_dir().join(format!("verba-skill-{}", uuid::Uuid::new_v4()));
-    let status = tokio::process::Command::new("git")
-        .args(["clone", "--depth", "1", &url])
-        .arg(&tmp)
+    let mut git = tokio::process::Command::new("git");
+    git.args(["clone", "--depth", "1", &url]).arg(&tmp);
+    crate::platform::no_window(&mut git);
+    let status = git
         .status()
         .await
         .map_err(|e| AppError::msg(format!("无法运行 git：{e}")))?;

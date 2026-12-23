@@ -1,0 +1,1 @@
+placeholder: Windows OCR uses WinRT (Windows.Media.Ocr), this sidecar binary is never executed. It exists only to satisfy tauri externalBin platform-file lookup.

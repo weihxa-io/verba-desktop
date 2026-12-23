@@ -8,6 +8,7 @@
   import { cn, baseName } from "$lib/utils";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { renderDiff, isDiff } from "../transcript/html";
+  import { decodeVerbaFile } from "../transcript/markdown";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import Sheet from "../ui/Sheet.svelte";
@@ -109,7 +110,7 @@
   }
 
   function localPath(ref: string): string {
-    if (ref.startsWith("verba-file://")) return decodeURIComponent(ref.slice("verba-file://".length));
+    if (ref.startsWith("verba-file://")) return decodeVerbaFile(ref);
     return ref;
   }
   async function saveImageRef(ref: string) {

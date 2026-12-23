@@ -104,7 +104,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         commands::system::ping,
         commands::system::save_image,
         commands::system::write_binary_base64,
-        commands::system::compose_render_done,
         commands::system::font_count,
         commands::system::font_clear,
         commands::system::read_text_file,
@@ -265,7 +264,6 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -286,9 +284,6 @@ pub fn run() {
                 }
                 "usage" => {
                     let _ = app.emit("menu://open", serde_json::json!({ "label": "usage" }));
-                }
-                "check-update" => {
-                    let _ = app.emit("menu://check-update", serde_json::json!({}));
                 }
                 "export-log" => {
                     let _ = app.emit("menu://export-log", serde_json::json!({}));
@@ -311,7 +306,13 @@ pub fn run() {
         })
         .register_uri_scheme_protocol("verba-file", |_ctx, request| {
             // 本地图片加载：verba-file://<percent-encoded 绝对路径>
-            let raw = percent_decode(&request.uri().path().to_string());
+            // macOS/Linux：路径以 / 开头，天然落在 URL path 段；
+            // Windows：encode_path 会补前导 /（如 /C%3A%5C...），解码后剥掉以免落入 authority 段。
+            let mut raw = percent_decode(&request.uri().path().to_string());
+            let bytes = raw.as_bytes();
+            if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+                raw = raw[1..].to_string();
+            }
             let p = std::path::Path::new(&raw);
             match std::fs::read(p) {
                 Ok(bytes) => {
@@ -409,7 +410,6 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
     let h = app.handle();
     let about = MenuItem::with_id(h, "about", "关于 Verba", true, None::<&str>)?;
-    let check_update = MenuItem::with_id(h, "check-update", "检查更新…", true, None::<&str>)?;
     let settings = MenuItem::with_id(h, "settings", "设置…", true, Some("CmdOrCtrl+,"))?;
     let usage = MenuItem::with_id(h, "usage", "用量统计", true, None::<&str>)?;
     let app_menu = Submenu::with_items(
@@ -418,7 +418,6 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
         true,
         &[
             &about,
-            &check_update,
             &PredefinedMenuItem::separator(h)?,
             &settings,
             &usage,

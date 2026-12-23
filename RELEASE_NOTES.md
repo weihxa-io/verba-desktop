@@ -25,6 +25,18 @@
 
 ## 其它
 - 版本 → 0.7.1。
+- **自动更新未接入**（按分发设定）：「关于」窗口不再提供检查更新入口。
+
+## 安装与分发
+### Windows
+- 安装包**不做代码签名**：首次运行如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」。
+- 需 Windows 10+；系统缺少 WebView2 时安装器会引导联网安装。
+- `starry` 搜索运行时随包分发；`compose_document` 导出 PDF/长图时首次使用会联网下载 chrome-headless-shell（约 110MB，含镜像回退，失败自动回退为生成自包含 HTML）。
+
+### macOS
+- 采用 ad-hoc 签名、不公证：首次打开若提示「已损坏/无法验证」，**右键 → 打开**，或在终端执行：
+  `xattr -dr com.apple.quarantine /Applications/Verba.app`
 
 ## 说明 / 未完成
-- **§六 PDF 原生截图（WebView `takeSnapshot`）未实现**：`wry` 未暴露 `takeSnapshot`，需引入平台原生 `objc2-web-kit`（mac）/ `webview2-com`（win）离屏窗口 + 主线程泵 + NSImage→PNG + `printpdf` 合成，属较大原生工程且本机无法验证 Windows。当前采用**前端 WebView 渲染 + 捕获**（html-to-image）合成 PDF/PNG/JPG，可正确绘制 `<img>`（§六所忌的 `createPDF` 不绘制图片的问题不适用本实现），并保留失败回退。
+- **文档渲染走 chrome-headless-shell sidecar**（真 Chromium 打印管线：矢量文字、`@page` 分页、图片/字体保真）。首次使用联网下载（官方源 + 镜像回退，失败标记 24h 内不重试），离线/弱网时导出回退为自包含 HTML。
+- Windows 端为首次发布，已知限制：不支持 PAC 自动配置代理；`.sh` 技能脚本无法在 Windows 执行；输出目录跟随 `%USERPROFILE%\Documents`（OneDrive 文档重定向的用户需注意）；Windows OCR 依赖系统已安装的 OCR 语言包。

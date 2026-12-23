@@ -58,7 +58,6 @@
     "clipboard-manager:allow-write-text",
     "clipboard-manager:allow-read-text",
     "notification:default",
-    "global-shortcut:default",
-    "updater:default"
+    "global-shortcut:default"
   ]
 }

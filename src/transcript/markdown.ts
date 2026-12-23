@@ -3,11 +3,22 @@ import DOMPurify from "dompurify";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { t } from "../lib/i18n.svelte";
 
+/** 解码 verba-file:// 引用为本地绝对路径（Windows 盘符路径剥掉协议层补的前导 /）。 */
+export function decodeVerbaFile(ref: string): string {
+  try {
+    let p = decodeURIComponent(ref.slice("verba-file://".length));
+    if (/^\/[A-Za-z]:[/\\]/.test(p)) p = p.slice(1);
+    return p;
+  } catch {
+    return ref;
+  }
+}
+
 /** 把本地图片引用（verba-file:// 或绝对路径）转成可在 WebView 加载的 asset URL。 */
 export function localImageSrc(ref: string): string {
   if (ref.startsWith("verba-file://")) {
+    const p = decodeVerbaFile(ref);
     try {
-      const p = decodeURIComponent(ref.slice("verba-file://".length));
       return convertFileSrc(p);
     } catch {
       return ref;

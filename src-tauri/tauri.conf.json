@@ -37,19 +37,13 @@
       }
     }
   },
-  "plugins": {
-    "updater": {
-      "endpoints": [
-        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
-      ],
-      "pubkey": "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY"
-    }
-  },
+  "plugins": {},
   "bundle": {
     "active": true,
     "targets": "all",
     "externalBin": [
-      "binaries/starry"
+      "binaries/starry",
+      "binaries/verbocr"
     ],
     "icon": [
       "icons/32x32.png",
@@ -63,7 +57,8 @@
     },
     "windows": {
       "nsis": {
-        "installMode": "both"
+        "installMode": "both",
+        "languages": ["SimpChinese", "English"]
       }
     }
   }
