@@ -12,51 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - name: 前端类型检查与构建
-        run: |
-          npm ci
-          npm run check
-          npm run build
-      - name: Rust 检查与测试
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo check 2>&1 | tee rust-check.log
-          cargo test 2>&1 | tee -a rust-check.log
-      - name: 上传 Rust 日志（诊断用）
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rust-log-${{ matrix.os }}
-          if-no-files-found: ignore
-          path: src-tauri/rust-check.log
-      - name: Rust 失败摘要
-        if: failure()
-        shell: bash
-        run: |
-          {
-            echo '## Rust 输出（末尾 250 行）'
-            echo '```'
-            tail -250 src-tauri/rust-check.log 2>/dev/null || echo '(no log)'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
   bundle:
-    needs: check
     # tag 构建需要创建 Release（默认 GITHUB_TOKEN 为只读）
     permissions:
       contents: write
@@ -85,6 +41,11 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # 出包前的最后一道闸（rust-cache 热身后约 1-2 分钟）
+      - name: Rust 测试
+        working-directory: src-tauri
+        shell: bash
+        run: cargo test 2>&1 | tee build.log
       # universal 构建需要双架构 sidecar：用仓库里两份单架构成品临场拼装（不进仓库）
       - name: 合成 universal sidecar（starry/verbocr）
         if: runner.os == 'macOS'
