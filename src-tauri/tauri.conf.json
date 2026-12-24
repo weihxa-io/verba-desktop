@@ -56,6 +56,9 @@
       "signingIdentity": "-"
     },
     "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
       "nsis": {
         "installMode": "both",
         "languages": ["SimpChinese", "English"]
