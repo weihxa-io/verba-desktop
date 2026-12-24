@@ -57,6 +57,9 @@ jobs:
 
   bundle:
     needs: check
+    # tag 构建需要创建 Release（默认 GITHUB_TOKEN 为只读）
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
