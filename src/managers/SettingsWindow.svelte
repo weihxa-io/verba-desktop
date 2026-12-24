@@ -668,7 +668,7 @@
 
 <Sheet open={modelSheet} title={editingModel ? t("编辑模型") : t("添加模型标题")} width={470} onClose={() => (modelSheet = false)}>
   <Field label={t("显示名称")} bind:value={mDisplay} />
-  <Select label={t("服务商")} value={mProvider} options={providers.map((p) => ({ value: p.id, label: p.name }))} />
+  <Select label={t("服务商")} value={mProvider} options={providers.map((p) => ({ value: p.id, label: p.name }))} onchange={(v) => (mProvider = v)} />
   <Field label={t("模型ID")} bind:value={mModelId} placeholder="gpt-4o" />
   <div class="flex items-center justify-between gap-2.5 text-[13px]">
     <span>{t("类型")}</span>
