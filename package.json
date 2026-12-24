@@ -1,6 +1,6 @@
 {
   "name": "verba-desktop",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "type": "module",
   "description": "知言 / Verba — 跨端桌面版 (Tauri v2)",
