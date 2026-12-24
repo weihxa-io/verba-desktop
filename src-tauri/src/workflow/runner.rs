@@ -77,7 +77,8 @@ pub async fn run_graph(
     };
 
     let cancel2 = cancel.clone();
-    let result = runner.exec(graph.clone(), inputs, HashMap::new()).await;
+    // 运行级时间上下文：开始时固化一次（前缀缓存纪律；outputVar 同名可覆盖，与 Swift 语义一致）
+    let result = runner.exec(graph.clone(), inputs, time_seed_vars()).await;
     let cancelled = cancel2.load(Ordering::Relaxed);
     let status = status.lock().unwrap().clone();
     let outputs = outputs.lock().unwrap().clone();
@@ -388,6 +389,7 @@ impl Runner {
                 let raw = if node.config.prompt.is_empty() { vars.get("__prev").cloned().unwrap_or_else(|| first_input(inputs)) } else { node.config.prompt.clone() };
                 let prompt = render(&raw, vars);
                 let user = if prompt.is_empty() { first_input(inputs) } else { prompt };
+                let user = with_time_marker(user, vars);
                 let msgs = vec![Message::new(MessageRole::User, user)];
                 (self.stream_complete(&node.id, &ep, &key, &model, msgs, None).await?, None)
             }
@@ -396,6 +398,7 @@ impl Runner {
                 let raw = if node.config.prompt.is_empty() { vars.get("__prev").cloned().unwrap_or_else(|| first_input(inputs)) } else { node.config.prompt.clone() };
                 let prompt = render(&raw, vars);
                 let user = if prompt.is_empty() { first_input(inputs) } else { prompt };
+                let user = with_time_marker(user, vars);
                 (self.run_agent(node, graph, &ep, &key, &model, user).await?, None)
             }
             WorkflowNodeType::IfElse => {
@@ -615,6 +618,38 @@ impl Runner {
 }
 
 // ---------- 辅助 ----------
+
+/// 运行级时间上下文变量：run 开始时固化一次，整个 run（含迭代子图）透传。
+pub fn time_seed_vars() -> HashMap<String, String> {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    let weekday = match now.weekday() {
+        chrono::Weekday::Mon => "星期一",
+        chrono::Weekday::Tue => "星期二",
+        chrono::Weekday::Wed => "星期三",
+        chrono::Weekday::Thu => "星期四",
+        chrono::Weekday::Fri => "星期五",
+        chrono::Weekday::Sat => "星期六",
+        chrono::Weekday::Sun => "星期日",
+    };
+    let date = now.format("%Y-%m-%d").to_string();
+    let time = now.format("%H:%M").to_string();
+    let mut m = HashMap::new();
+    m.insert("date".to_string(), date.clone());
+    m.insert("weekday".to_string(), weekday.to_string());
+    m.insert("time".to_string(), time.clone());
+    m.insert("datetime".to_string(), format!("{date} {time}"));
+    m.insert("now".to_string(), format!("{date} {weekday} {time}"));
+    m
+}
+
+/// .llm/.agent 节点首条 user 消息末尾追加 [当前时间：…]（取 run 级固化值，节点间一致）。
+fn with_time_marker(user: String, vars: &HashMap<String, String>) -> String {
+    match (vars.get("date"), vars.get("weekday"), vars.get("time")) {
+        (Some(d), Some(w), Some(t)) => format!("{user}\n[当前时间：{d} {w} {t}]"),
+        _ => user,
+    }
+}
 
 fn first_input(inputs: &HashMap<String, String>) -> String {
     inputs.get("input").cloned().or_else(|| inputs.values().next().cloned()).unwrap_or_default()

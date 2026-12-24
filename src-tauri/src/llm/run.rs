@@ -217,7 +217,7 @@ pub async fn run_turn(
 
     let started = Instant::now();
     let db = app.state::<AppState>().db.clone();
-    let mut total_usage: Option<(i64, i64, Option<i64>)> = None;
+    let mut total_usage: Option<(i64, i64, Option<i64>, Option<i64>)> = None;
     let mut final_counterpart: Option<Message> = None;
     let mut final_ord: Option<i64> = None;
     let mut error: Option<String> = None;
@@ -339,6 +339,7 @@ pub async fn run_turn(
             &cur_model,
             round_context.as_deref(),
             use_tools,
+            app.state::<AppState>().settings.lock().unwrap().effective_english(),
         );
 
         // 本回合 assistant 占位
@@ -403,7 +404,7 @@ pub async fn run_turn(
         let mut acc = String::new();
         let mut reasoning = String::new();
         let mut tool_calls: Vec<ToolCall> = Vec::new();
-        let mut round_usage: Option<(i64, i64, Option<i64>)> = None;
+        let mut round_usage: Option<(i64, i64, Option<i64>, Option<i64>)> = None;
 
         // 可取消的流式读取：select! 轮询取消标志，服务端静默时也能立即停止
         loop {
@@ -429,8 +430,8 @@ pub async fn run_turn(
                         json!({ "conversationId": conversation_id, "messageId": assistant_id, "text": text }),
                     );
                 }
-                Some(Ok(StreamEvent::Usage { prompt_tokens, completion_tokens, reasoning_tokens })) => {
-                    round_usage = Some((prompt_tokens, completion_tokens, reasoning_tokens));
+                Some(Ok(StreamEvent::Usage { prompt_tokens, completion_tokens, reasoning_tokens, cache_hit_tokens })) => {
+                    round_usage = Some((prompt_tokens, completion_tokens, reasoning_tokens, cache_hit_tokens));
                 }
                 Some(Ok(StreamEvent::ToolCall(call))) => tool_calls.push(call),
                 Some(Ok(StreamEvent::Finished { .. })) => {}
@@ -442,10 +443,17 @@ pub async fn run_turn(
             }
         }
 
-        if let Some((p, c, rt)) = round_usage {
+        if let Some((p, c, rt, ch)) = round_usage {
+            // 前缀缓存观测：逐轮输出命中情况（DeepSeek hit/miss、OpenAI cached_tokens）
+            tracing::info!(
+                target: "verba_lib::llm",
+                "回合 tokens：prompt={p} completion={c} cache_hit={}{}",
+                ch.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()),
+                ch.map(|v| format!("（命中率 {:.0}%）", if p > 0 { v as f64 / p as f64 * 100.0 } else { 0.0 })).unwrap_or_default(),
+            );
             total_usage = Some(match total_usage {
-                Some((tp, tc, tr)) => (tp + p, tc + c, tr.or(rt)),
-                None => (p, c, rt),
+                Some((tp, tc, tr, _)) => (tp + p, tc + c, tr.or(rt), ch),
+                None => (p, c, rt, ch),
             });
         }
 
@@ -660,7 +668,7 @@ pub async fn run_turn(
     let duration = started.elapsed().as_secs_f64();
 
     // 用量
-    if let Some((p, c, _)) = total_usage {
+    if let Some((p, c, _, _)) = total_usage {
         let _ = usage::record(
             &db,
             &cur_provider.id,

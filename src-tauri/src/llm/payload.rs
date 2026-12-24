@@ -1,49 +1,69 @@
-//! 请求消息组装：system（时间/提示词/摘要）+ 按预算裁剪的历史。
-//! 移植自 ChatViewModel.buildPayload（暂不含工具/技能/智能体部分）。
+//! 请求消息组装：system（提示词/摘要，不含时间）+ 按预算裁剪的历史 + user 消息时间 marker。
+//! 时间上下文一律按事件时刻固化、随消息走（前缀缓存纪律，见 CONTRACTS.md），禁止放 system 每轮重算。
 
-use chrono::Datelike;
+use chrono::{Datelike, TimeZone};
 
 use crate::store::models::{Message, MessageRole, ModelConfig};
 
-/// 当前时间上下文（供模型感知“现在”）。
-pub fn time_context() -> String {
-    let now = chrono::Local::now();
-    let weekday = match now.weekday() {
-        chrono::Weekday::Mon => "星期一",
-        chrono::Weekday::Tue => "星期二",
-        chrono::Weekday::Wed => "星期三",
-        chrono::Weekday::Thu => "星期四",
-        chrono::Weekday::Fri => "星期五",
-        chrono::Weekday::Sat => "星期六",
-        chrono::Weekday::Sun => "星期日",
+/// 本地化星期名（中文 / 英文缩写）。
+fn weekday_name(weekday: chrono::Weekday, english: bool) -> &'static str {
+    match (weekday, english) {
+        (chrono::Weekday::Mon, false) => "星期一",
+        (chrono::Weekday::Tue, false) => "星期二",
+        (chrono::Weekday::Wed, false) => "星期三",
+        (chrono::Weekday::Thu, false) => "星期四",
+        (chrono::Weekday::Fri, false) => "星期五",
+        (chrono::Weekday::Sat, false) => "星期六",
+        (chrono::Weekday::Sun, false) => "星期日",
+        (chrono::Weekday::Mon, true) => "Mon",
+        (chrono::Weekday::Tue, true) => "Tue",
+        (chrono::Weekday::Wed, true) => "Wed",
+        (chrono::Weekday::Thu, true) => "Thu",
+        (chrono::Weekday::Fri, true) => "Fri",
+        (chrono::Weekday::Sat, true) => "Sat",
+        (chrono::Weekday::Sun, true) => "Sun",
+    }
+}
+
+/// 时间戳 → "2026-12-24 星期三 14:30"（中）/ "Wed, Dec 24, 2026 14:30"（英）；本地时区。
+/// 语言切换后格式变化属一次性缓存 miss，可接受。
+fn stamp_from_epoch(epoch_secs: f64, english: bool) -> String {
+    let Some(dt) = chrono::Local.timestamp_opt(epoch_secs as i64, 0).single() else {
+        return String::new();
     };
-    let stamp = format!("{} {}", now.format("%Y-%m-%d"), weekday) + &now.format(" %H:%M").to_string();
+    if english {
+        format!("{} {}", dt.format("%a, %b %d, %Y"), dt.format("%H:%M"))
+    } else {
+        format!("{} {} {}", dt.format("%Y-%m-%d"), weekday_name(dt.weekday(), false), dt.format("%H:%M"))
+    }
+}
+
+/// 本地时区 UTC 偏移文本（如 UTC+8 / UTC+05:30）。
+fn utc_offset_text(now: &chrono::DateTime<chrono::Local>) -> String {
     let offset_secs = now.offset().local_minus_utc();
     let sign = if offset_secs >= 0 { "+" } else { "-" };
     let hours = offset_secs.abs() / 3600;
     let minutes = offset_secs.abs() % 3600 / 60;
-    let offset_text = if minutes == 0 {
+    if minutes == 0 {
         format!("UTC{sign}{hours}")
     } else {
         format!("UTC{sign}{hours:02}:{minutes:02}")
-    };
-    let tz = local_tz_name();
-    format!(
-        "当前时间：{stamp}（{tz}，{offset_text}）。回答涉及日期或时间的问题时，请直接使用该时间，不要声称无法获取当前时间。"
-    )
+    }
 }
 
-fn local_tz_name() -> String {
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(path) = std::fs::read_link("/etc/localtime") {
-            let s = path.to_string_lossy();
-            if let Some(idx) = s.find("zoneinfo/") {
-                return s[idx + "zoneinfo/".len()..].to_string();
-            }
-        }
+/// 消息时间 marker：按消息 created_at 确定性生成（不入库、序列化时现算）。
+/// 同一时刻 + 同一语言/时区 ⇒ 字节稳定，保证历史前缀只增不减。
+pub fn time_marker(epoch_secs: f64, english: bool) -> String {
+    let stamp = stamp_from_epoch(epoch_secs, english);
+    if stamp.is_empty() {
+        return String::new();
     }
-    std::env::var("TZ").unwrap_or_else(|_| "Local".to_string())
+    let offset = utc_offset_text(&chrono::Local::now());
+    if english {
+        format!("[Message time: {stamp} {offset}]")
+    } else {
+        format!("[消息时间：{stamp} {offset}]")
+    }
 }
 
 /// 组装请求消息。
@@ -53,7 +73,7 @@ pub fn build_payload(
     model: &ModelConfig,
     extra_system_context: Option<&str>,
 ) -> Vec<Message> {
-    build_payload_with(history, summary, model, extra_system_context, false)
+    build_payload_with(history, summary, model, extra_system_context, false, false)
 }
 
 pub fn build_payload_with(
@@ -62,9 +82,10 @@ pub fn build_payload_with(
     model: &ModelConfig,
     extra_system_context: Option<&str>,
     include_tool_instruction: bool,
+    english: bool,
 ) -> Vec<Message> {
-    let mut system_parts: Vec<String> = vec![time_context()];
-    system_parts.push("请始终使用中文回答，除非用户明确要求其他语言。".to_string());
+    // 前缀缓存纪律：system 不含任何时间（时间随 user 消息 marker 走）
+    let mut system_parts: Vec<String> = vec!["请始终使用中文回答，除非用户明确要求其他语言。".to_string()];
 
     let model_prompt = model.system_prompt.trim();
     if !model_prompt.is_empty() {
@@ -104,6 +125,16 @@ pub fn build_payload_with(
         messages.push(Message::new(MessageRole::System, system_content));
     }
     messages.extend(kept);
+    // 每条 user 消息按 created_at 追加确定性时间 marker（不入库，仅请求 payload；
+    // 历史前缀因此只增不减，语言/时区切换属一次性 miss）
+    for m in messages.iter_mut() {
+        if matches!(m.role, MessageRole::User) {
+            let marker = time_marker(m.created_at, english);
+            if !marker.is_empty() {
+                m.content = format!("{}\n{marker}", m.content);
+            }
+        }
+    }
     messages
 }
 
@@ -141,7 +172,9 @@ mod tests {
         let payload = build_payload(&history, None, &model("你是助手", 8000), None);
         assert_eq!(payload[0].role, MessageRole::System);
         assert!(payload[0].content.contains("你是助手"));
-        assert!(payload[0].content.contains("当前时间"));
+        // 前缀缓存纪律：system 不含任何时间
+        assert!(!payload[0].content.contains("当前时间"));
+        assert!(!payload[0].content.contains("UTC"));
         assert_eq!(payload.len(), 3);
         assert_eq!(payload[2].content, "在的");
     }
@@ -165,6 +198,42 @@ mod tests {
         let payload = build_payload(&history, Some("摘要内容"), &model("", 8000), None);
         assert!(payload[0].content.contains("此前对话摘要"));
         assert!(payload[0].content.contains("摘要内容"));
+    }
+
+    #[test]
+    fn user_messages_carry_deterministic_time_marker() {
+        let mut m1 = Message::new(MessageRole::User, "你好");
+        m1.created_at = 1_700_000_000.0;
+        let mut m2 = Message::new(MessageRole::User, "再来");
+        m2.created_at = m1.created_at;
+        let history = vec![m1, Message::new(MessageRole::Assistant, "在的"), m2];
+        let payload = build_payload(&history, None, &model("", 8000), None);
+        // 仅 user 消息带 marker，且确定性（同 created_at ⇒ 同字节）
+        let marker = |m: &Message| {
+            payload
+                .iter()
+                .find(|p| p.id == m.id)
+                .map(|p| p.content.rsplit("\n").next().unwrap().to_string())
+                .unwrap()
+        };
+        let k1 = marker(&history[0]);
+        let k2 = marker(&history[2]);
+        assert!(k1.starts_with("[消息时间："), "got: {k1}");
+        assert_eq!(k1, k2);
+        assert!(!payload[0].content.contains("消息时间"));
+        // assistant 无 marker
+        assert!(!payload[2].content.contains("[消息时间："));
+    }
+
+    #[test]
+    fn english_marker_format() {
+        let mut m = Message::new(MessageRole::User, "hello");
+        m.created_at = 1_700_000_000.0;
+        let history = vec![m];
+        let payload = build_payload_with(&history, None, &model("", 8000), None, false, true);
+        // 只断言前缀与语言格式（本地时区不同日期可能差一天）
+        assert!(payload[1].content.contains("[Message time: "), "got: {}", payload[1].content);
+        assert!(payload[1].content.ends_with("UTC+8]") || payload[1].content.contains("UTC-") || payload[1].content.contains("UTC+"));
     }
 }
 

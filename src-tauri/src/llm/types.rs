@@ -14,6 +14,8 @@ pub enum StreamEvent {
         prompt_tokens: i64,
         completion_tokens: i64,
         reasoning_tokens: Option<i64>,
+        /// 前缀缓存命中 token 数（DeepSeek prompt_cache_hit_tokens / OpenAI cached_tokens）
+        cache_hit_tokens: Option<i64>,
     },
     Finished {
         reason: Option<String>,
@@ -175,6 +177,21 @@ pub(crate) struct Usage {
     pub completion_tokens: Option<i64>,
     #[serde(default)]
     pub completion_tokens_details: Option<CompletionDetails>,
+    #[serde(default)]
+    pub prompt_tokens_details: Option<PromptDetails>,
+    /// DeepSeek：命中前缀缓存的 token 数
+    #[serde(default)]
+    pub prompt_cache_hit_tokens: Option<i64>,
+    /// DeepSeek：未命中的 token 数
+    #[serde(default)]
+    pub prompt_cache_miss_tokens: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PromptDetails {
+    /// OpenAI 兼容：prompt 中命中缓存的 token 数
+    #[serde(default)]
+    pub cached_tokens: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

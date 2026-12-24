@@ -182,6 +182,10 @@ async fn do_stream(params: StreamParams, tx: &mpsc::Sender<StreamResult>) -> App
             }
             if let Some(usage) = &parsed.usage {
                 if usage.prompt_tokens.is_some() || usage.completion_tokens.is_some() {
+                    // 前缀缓存观测：DeepSeek prompt_cache_hit_tokens 优先，OpenAI 走 prompt_tokens_details.cached_tokens
+                    let cache_hit = usage
+                        .prompt_cache_hit_tokens
+                        .or_else(|| usage.prompt_tokens_details.as_ref().and_then(|d| d.cached_tokens));
                     let _ = tx
                         .send(Ok(StreamEvent::Usage {
                             prompt_tokens: usage.prompt_tokens.unwrap_or(0),
@@ -190,6 +194,7 @@ async fn do_stream(params: StreamParams, tx: &mpsc::Sender<StreamResult>) -> App
                                 .completion_tokens_details
                                 .as_ref()
                                 .and_then(|d| d.reasoning_tokens),
+                            cache_hit_tokens: cache_hit,
                         }))
                         .await;
                 }

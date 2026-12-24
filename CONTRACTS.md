@@ -140,3 +140,15 @@ CREATE TABLE IF NOT EXISTS notes(source TEXT PRIMARY KEY, title TEXT, content TE
 - `{{secret:名称}}`：命名密钥（Keychain / 凭据管理器）。
 - `{{workspace}}` / `{{cwd}}` / `{{home}}`：路径占位。
 - 响应提取路径：简单子集 `a.b.c` / `a[0].b`；留空=原始响应；未命中回退原始响应。
+
+## 8. 前缀缓存通用纪律（prompt cache）
+
+DeepSeek / OpenAI 兼容服务的提示词缓存按请求前缀**逐字节匹配**（system → 消息序列 → 工具定义）。命中部分按约 1/10 计价且延迟更低。为保证前缀可缓存，所有动态内容遵守：
+
+1. **system 与消息序列一旦发送过，永不改动其字节**；只允许在尾部追加新消息。
+2. **禁止把任何逐轮变化的动态内容放进 system 头部**（当前时间、天气、随机数等一律不行）。
+3. **动态内容的注入方式**：按事件时刻固化、随消息/节点走——
+   - Chat：每条 user 消息在**请求 payload 序列化时**按其 `created_at` 现算时间 marker（`[消息时间：YYYY-MM-DD 星期三 HH:MM UTC+8]`，不入库）。同一消息同一语言/时区下字节恒定。
+   - Workflow：run 开始时固化一次时间上下文进变量池（`date/weekday/time/datetime/now`），迭代子图透传；`.llm/.agent` 节点首条 user 消息末尾追加 `[当前时间：…]`（run 内一致）。
+4. **容忍的一次性 miss**：语言切换（marker 文案变化）、时区变更、`[较早对话已省略]` 翻转、历史跨预算线裁剪、摘要更新、工具/技能开关变化——均会使缓存 miss 一次，之后恢复；属功能固有，不算违规。
+5. **缓存观测**：解析 DeepSeek `usage.prompt_cache_hit_tokens / prompt_cache_miss_tokens` 与 OpenAI `usage.prompt_tokens_details.cached_tokens`，逐轮输出到 `verba_lib::llm` 日志；对拍标准：同会话第二轮请求 hit ≈ system + 全部旧历史长度。
