@@ -1,4 +1,24 @@
-# Verba v0.7.2
+# Verba v0.7.3
+
+## 0.7.3 变更
+
+### mac 安装包拆分为双架构下载
+- **Apple 芯片（M1–M4）**：下载 `Verba-aarch64.app.zip`（原生）。
+- **Intel 芯片**：下载 `Verba-x64.app.zip`（原生）。
+- 查询本机芯片：「 → 关于本机 → 芯片」。两包各约 17MB（替代原 universal 单包 34MB）。
+
+### CI 精简
+- 构建管线精简为单段（移除独立检查 job），时长约减半；出包前保留 `cargo test` 作为最后闸门。
+
+## 安装与分发
+### Windows
+- 安装包**不做代码签名**：首次运行如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」。
+- 需 Windows 10+；系统缺少 WebView2 时安装器会引导联网安装。
+- `starry` 搜索运行时随包分发；`compose_document` 导出 PDF/长图时首次使用会联网下载 chrome-headless-shell（约 110MB，含镜像回退，失败自动回退为生成自包含 HTML）。
+
+### macOS
+- 采用 ad-hoc 签名、不公证：首次打开若提示「已损坏/无法验证」，**右键 → 打开**，或在终端执行：
+  `xattr -dr com.apple.quarantine /Applications/Verba.app`
 
 ## 0.7.2 变更
 
@@ -51,16 +71,6 @@
 ## 其它
 - 版本 → 0.7.1。
 - **自动更新未接入**（按分发设定）：「关于」窗口不再提供检查更新入口。
-
-## 安装与分发
-### Windows
-- 安装包**不做代码签名**：首次运行如遇 SmartScreen 提示，点击「更多信息」→「仍要运行」。
-- 需 Windows 10+；系统缺少 WebView2 时安装器会引导联网安装。
-- `starry` 搜索运行时随包分发；`compose_document` 导出 PDF/长图时首次使用会联网下载 chrome-headless-shell（约 110MB，含镜像回退，失败自动回退为生成自包含 HTML）。
-
-### macOS
-- 采用 ad-hoc 签名、不公证：首次打开若提示「已损坏/无法验证」，**右键 → 打开**，或在终端执行：
-  `xattr -dr com.apple.quarantine /Applications/Verba.app`
 
 ## 说明 / 未完成
 - **文档渲染走 chrome-headless-shell sidecar**（真 Chromium 打印管线：矢量文字、`@page` 分页、图片/字体保真）。首次使用联网下载（官方源 + 镜像回退，失败标记 24h 内不重试），离线/弱网时导出回退为自包含 HTML。

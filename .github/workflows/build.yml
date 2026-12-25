@@ -20,13 +20,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # universal：一次构建同时支持 Intel 与 Apple Silicon
+          # mac 拆分双架构：用户按芯片选包（Apple 芯片 → aarch64，Intel → x64）
           - platform: macos-latest
-            rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
-            args: "--target universal-apple-darwin --bundles app"
+            rust_targets: "aarch64-apple-darwin"
+            args: "--target aarch64-apple-darwin --bundles app"
+            dist: macos-aarch64
+          - platform: macos-latest
+            rust_targets: "x86_64-apple-darwin"
+            args: "--target x86_64-apple-darwin --bundles app"
+            dist: macos-x64
           - platform: windows-latest
             rust_targets: ""
             args: ""
+            dist: windows
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -46,16 +52,6 @@ jobs:
         working-directory: src-tauri
         shell: bash
         run: cargo test 2>&1 | tee build.log
-      # universal 构建需要双架构 sidecar：用仓库里两份单架构成品临场拼装（不进仓库）
-      - name: 合成 universal sidecar（starry/verbocr）
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd src-tauri/binaries
-          lipo -create starry-aarch64-apple-darwin starry-x86_64-apple-darwin -output starry-universal-apple-darwin
-          lipo -create verbocr-aarch64-apple-darwin verbocr-x86_64-apple-darwin -output verbocr-universal-apple-darwin
-          lipo -info starry-universal-apple-darwin verbocr-universal-apple-darwin
       - name: 打包
         shell: bash
         run: |
@@ -68,22 +64,24 @@ jobs:
         run: |
           set -euo pipefail
           APP=$(find src-tauri/target -path "*release/bundle/macos/Verba.app" | head -1)
-          ditto -c -k --keepParent "$APP" "$APP.zip"
-          ls -la "$APP.zip"
+          ZIP="$(dirname "$APP")/Verba-${{ matrix.dist }}.app.zip"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+          ls -la "$ZIP"
       # tag 推送：提取发布说明（0.7.2 变更 + 安装指引）
       - name: 生成 Release 说明
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           set -euo pipefail
-          # 取「0.7.2 变更」至「安装与分发」止（不含内部待办段）
-          awk '/^## 0\.7\.2 变更/{flag=1} /^## 说明/{flag=0} flag' RELEASE_NOTES.md > release-body.md
+          # 取「<tag 版本> 变更」至「安装与分发」止（不含内部待办段）
+          VER="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VER" '$0 ~ ("^## " ver " 变更") {flag=1} /^## 0\.[0-9]/ && flag && $0 !~ ver {exit} /^## 说明/{flag=0} flag' RELEASE_NOTES.md > release-body.md
           head -5 release-body.md
       # 非 tag 推送：把安装包作为可下载的构建产物（Actions 页面 Artifacts）
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: verba-${{ matrix.platform }}
+          name: verba-${{ matrix.dist }}
           if-no-files-found: warn
           path: |
             src-tauri/target/**/release/bundle/dmg/*.dmg
